@@ -78,7 +78,7 @@ pub struct StunTestState {
 /// — short critical sections, never held across `.await`.
 pub struct InspectorState {
     pub active: std::sync::Mutex<std::collections::HashMap<String, crate::core::dto::ConnRecord>>,
-    pub recent: std::sync::Mutex<std::collections::VecDeque<crate::core::dto::ConnRecord>>,
+    pub recent: std::sync::Mutex<crate::core::dto::RecentLog>,
     /// Set whenever the connection set changes (new/update/close/reset/clear).
     /// The daemon emit task consumes it to push `inspector-snapshot` events only
     /// when something actually changed.
@@ -99,28 +99,45 @@ impl InspectorState {
     pub fn new() -> Self {
         Self {
             active: std::sync::Mutex::new(std::collections::HashMap::new()),
-            recent: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            recent: std::sync::Mutex::new(crate::core::dto::RecentLog::default()),
             dirty: std::sync::atomic::AtomicBool::new(true),
             listener_active: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
-    /// Full snapshot for the Inspector window: live connections (newest first)
-    /// plus the closed ring buffer (newest first). Shared by the snapshot
-    /// command (initial load) and the daemon emit task (push updates).
+    /// Full snapshot for the Inspector page: live connections (newest first)
+    /// plus the whole closed ring buffer (newest first). Used for the initial
+    /// load and whenever the page has to resync.
     pub fn snapshot(
         &self,
     ) -> Result<crate::core::dto::InspectorSnapshot, crate::error::CommandError> {
+        self.build(None)
+    }
+
+    /// Snapshot with only the recent rows pushed after `cursor`
+    /// (`(recent_end, generation)` of the previous push). Falls back to a full
+    /// snapshot when the buffer was cleared since then. Live rows are always
+    /// sent in full: they are few and their counters change every tick.
+    pub fn delta(
+        &self,
+        cursor: (u64, u64),
+    ) -> Result<crate::core::dto::InspectorSnapshot, crate::error::CommandError> {
+        self.build(Some(cursor))
+    }
+
+    fn build(
+        &self,
+        cursor: Option<(u64, u64)>,
+    ) -> Result<crate::core::dto::InspectorSnapshot, crate::error::CommandError> {
         use crate::core::dto::ConnDto;
+        let poisoned = || crate::error::CommandError::Internal("inspector lock poisoned".into());
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
 
         let active = {
-            let guard = self.active.lock().map_err(|_| {
-                crate::error::CommandError::Internal("inspector lock poisoned".into())
-            })?;
+            let guard = self.active.lock().map_err(|_| poisoned())?;
             let mut v: Vec<ConnDto> = guard
                 .values()
                 .map(|r| ConnDto::from_record(r, now))
@@ -128,19 +145,25 @@ impl InspectorState {
             v.sort_unstable_by_key(|a| std::cmp::Reverse(a.created_at));
             v
         };
-        let recent = {
-            let guard = self.recent.lock().map_err(|_| {
-                crate::error::CommandError::Internal("inspector lock poisoned".into())
-            })?;
-            // Newest first.
-            guard
-                .iter()
-                .rev()
+
+        let log = self.recent.lock().map_err(|_| poisoned())?;
+        let delta = cursor.and_then(|(end, generation)| log.since(end, generation));
+        let full = delta.is_none();
+        let recent = match delta {
+            Some(rows) => rows.map(|r| ConnDto::from_record(r, now)).collect(),
+            None => log
+                .newest(log.len())
                 .map(|r| ConnDto::from_record(r, now))
-                .collect()
+                .collect(),
         };
 
-        Ok(crate::core::dto::InspectorSnapshot { active, recent })
+        Ok(crate::core::dto::InspectorSnapshot {
+            active,
+            recent,
+            full,
+            recent_end: log.end(),
+            generation: log.generation(),
+        })
     }
 }
 

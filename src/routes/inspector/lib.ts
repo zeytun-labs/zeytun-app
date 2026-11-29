@@ -1,4 +1,4 @@
-import type { ConnDto, RuleType } from "$lib/core/types";
+import type { ConnDto, InspectorSnapshot, RuleType } from "$lib/core/types";
 
 export type Tab = "active" | "recent";
 export type GroupBy = "client" | "host";
@@ -68,4 +68,32 @@ export function hostRuleFor(r: ConnDto): {
   return isIpv4(h)
     ? { kind: "IP-CIDR", value: `${h}/32` }
     : { kind: "DOMAIN", value: h };
+}
+
+/** Mirrors `INSPECTOR_RECENT_CAP` in src-tauri/src/lib.rs. */
+export const RECENT_CAP = 1000;
+
+/** Closed connections held by the page, newest first, plus the position of
+ * the last push they reflect (see `InspectorSnapshot`). */
+export type RecentState = { rows: ConnDto[]; end: number; generation: number };
+
+export const emptyRecent: RecentState = { rows: [], end: 0, generation: 0 };
+
+/**
+ * Apply one pushed Inspector payload to the rows the page already holds.
+ * Returns the new state, or `null` when the page can't safely continue from
+ * this payload and must pull a full snapshot instead.
+ */
+export function mergeRecent(prev: RecentState, ev: InspectorSnapshot): RecentState | null {
+  if (ev.full) {
+    return { rows: ev.recent, end: ev.recentEnd, generation: ev.generation };
+  }
+  // `ev.recent` holds the newest rows (newest first) covering positions
+  // (ev.recentEnd - ev.recent.length, ev.recentEnd].
+  if (ev.generation !== prev.generation) return null; // cleared since
+  if (ev.recentEnd <= prev.end) return prev; // nothing newer than what we hold
+  const missing = ev.recentEnd - prev.end;
+  if (missing > ev.recent.length) return null; // gap: rows in between were never seen
+  const rows = [...ev.recent.slice(0, missing), ...prev.rows].slice(0, RECENT_CAP);
+  return { rows, end: ev.recentEnd, generation: ev.generation };
 }

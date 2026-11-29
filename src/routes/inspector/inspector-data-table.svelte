@@ -44,9 +44,35 @@
   const columns: ColumnDef<ConnDto>[] = buildColumns();
   let columnVisibility = $state<VisibilityState>({});
 
+  // --- Row virtualization -------------------------------------------------
+  // The recent buffer can hold up to 1000 rows; rendering them all (each with a
+  // ContextMenu + FlexRender cells) is what froze the page and pinned memory.
+  // We render only the rows visible in the scroll viewport, plus a small
+  // overscan, and pad the table with spacer rows so the scrollbar stays right.
+  const ROW_H = 37; // px; keep in sync with the row height class below
+  const OVERSCAN = 8;
+
+  let scrollTop = $state(0);
+  let viewportH = $state(0);
+
+  const total = $derived(rows.length);
+
+  const startIndex = $derived(
+    Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN),
+  );
+  const endIndex = $derived(
+    Math.min(
+      total,
+      startIndex + Math.ceil((viewportH || 600) / ROW_H) + OVERSCAN * 2,
+    ),
+  );
+  const windowRows = $derived(rows.slice(startIndex, endIndex));
+
   const table = createSvelteTable({
+    // Only the rows in view: TanStack rebuilds its row model on every data
+    // change, so feeding it all ~1000 rows each second was most of the churn.
     get data() {
-      return rows;
+      return windowRows;
     },
     columns,
     state: {
@@ -62,30 +88,7 @@
     },
   });
 
-  // --- Row virtualization -------------------------------------------------
-  // The recent buffer can hold up to 1000 rows; rendering them all (each with a
-  // ContextMenu + FlexRender cells) is what froze the page and pinned memory.
-  // We render only the rows visible in the scroll viewport, plus a small
-  // overscan, and pad the table with spacer rows so the scrollbar stays right.
-  const ROW_H = 37; // px; keep in sync with the row height class below
-  const OVERSCAN = 8;
-
-  let scrollTop = $state(0);
-  let viewportH = $state(0);
-
-  const modelRows = $derived(table.getRowModel().rows);
-  const total = $derived(modelRows.length);
-
-  const startIndex = $derived(
-    Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN),
-  );
-  const endIndex = $derived(
-    Math.min(
-      total,
-      startIndex + Math.ceil((viewportH || 600) / ROW_H) + OVERSCAN * 2,
-    ),
-  );
-  const visibleRows = $derived(modelRows.slice(startIndex, endIndex));
+  const visibleRows = $derived(table.getRowModel().rows);
   const padTop = $derived(startIndex * ROW_H);
   const padBottom = $derived(Math.max(0, (total - endIndex) * ROW_H));
 

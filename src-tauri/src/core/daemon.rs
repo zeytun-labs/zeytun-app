@@ -730,6 +730,10 @@ fn build_process_stats(traffic: &mut TrafficState) -> Vec<ProcessStat> {
 
 async fn emit_traffic(app_for_emit: AppHandle, traffic: Arc<Mutex<TrafficState>>) {
     let mut timer = interval(Duration::from_secs(1));
+    // Position of the last Inspector push, so later pushes carry only the
+    // recent rows closed since then instead of the whole 1000-row buffer.
+    // Cleared while the page is closed: the next push is a full resync.
+    let mut inspector_cursor: Option<(u64, u64)> = None;
     loop {
         timer.tick().await;
         let stats_vec = build_process_stats(&mut *traffic.lock().await);
@@ -747,13 +751,19 @@ async fn emit_traffic(app_for_emit: AppHandle, traffic: Arc<Mutex<TrafficState>>
         // Inspector route is mounted (listener_active) AND the connection
         // set changed since the last tick — idle pages cost nothing.
         if let Some(ins) = app_for_emit.try_state::<crate::InspectorState>() {
-            if ins
+            if !ins
                 .listener_active
                 .load(std::sync::atomic::Ordering::Relaxed)
-                && ins.dirty.swap(false, std::sync::atomic::Ordering::Relaxed)
             {
-                match ins.snapshot() {
+                inspector_cursor = None;
+            } else if ins.dirty.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                let snap = match inspector_cursor {
+                    Some(cursor) => ins.delta(cursor),
+                    None => ins.snapshot(),
+                };
+                match snap {
                     Ok(snap) => {
+                        inspector_cursor = Some((snap.recent_end, snap.generation));
                         let _ = app_for_emit.emit("inspector-snapshot", &snap);
                     }
                     Err(e) => crate::clog!("[Daemon] inspector snapshot failed: {e}"),
@@ -946,11 +956,8 @@ async fn handle_connections(
 
 /// Push a closed connection into the recent ring buffer, evicting the oldest
 /// once the cap is exceeded. O(1) amortized; no reallocation churn.
-fn push_recent(recent: &mut std::collections::VecDeque<ConnRecord>, rec: ConnRecord) {
-    recent.push_back(rec);
-    while recent.len() > crate::INSPECTOR_RECENT_CAP {
-        recent.pop_front();
-    }
+fn push_recent(recent: &mut crate::core::dto::RecentLog, rec: ConnRecord) {
+    recent.push(rec, crate::INSPECTOR_RECENT_CAP);
 }
 
 /// Add `amount` to a host's running total, capping the number of distinct hosts tracked.

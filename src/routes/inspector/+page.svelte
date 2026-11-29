@@ -10,10 +10,13 @@
   import ConnectionDetailSheet from "./connection-detail-sheet.svelte";
   import AddRuleDialog from "./add-rule-dialog.svelte";
   import DashCard from "$lib/components/dashboard/dash-card.svelte";
-  import { hostRuleFor, type GroupBy, type Tab } from "./lib";
+  import { emptyRecent, hostRuleFor, mergeRecent, type GroupBy, type RecentState, type Tab } from "./lib";
   import * as Tooltip from "$lib/components/ui/tooltip";
 
-  let snapshot = $state<InspectorSnapshot>({ active: [], recent: [] });
+  // `$state.raw`: these arrays are replaced wholesale on every push, so deep
+  // proxies over ~1000 row objects per second would be pure garbage.
+  let active = $state.raw<ConnDto[]>([]);
+  let recent = $state.raw<RecentState>(emptyRecent);
   let tab = $state<Tab>("recent");
   let groupBy = $state<GroupBy>("client");
   let search = $state("");
@@ -31,8 +34,8 @@
   // stream, newest first. Active tab stays a pure live view.
   const rows = $derived(
     tab === "active"
-      ? snapshot.active
-      : [...snapshot.active, ...snapshot.recent].sort(
+      ? active
+      : [...active, ...recent.rows].sort(
           (a, b) => b.createdAt - a.createdAt,
         ),
   );
@@ -70,30 +73,48 @@
 
   async function clearRecent() {
     await coreInspectorClear();
-    snapshot = { ...snapshot, recent: [] };
+    await resync();
   }
 
   let unlisten: UnlistenFn | null = null;
 
-  onMount(async () => {
-    void profileStore.load();
-    // Tell the daemon this page is live so it pushes snapshots while we're here.
-    void coreInspectorSetActive(true);
-    // Initial pull — the daemon owns updates from here on via push events
-    // (one `inspector-snapshot` per second at most, only when something
-    // changed and only while this page is open).
+  function apply(ev: InspectorSnapshot) {
+    active = ev.active;
+    const next = mergeRecent(recent, ev);
+    if (next) recent = next;
+    else void resync();
+  }
+
+  async function resync() {
     try {
-      snapshot = await coreInspectorSnapshot();
+      apply(await coreInspectorSnapshot());
     } catch {
       /* window may be tearing down */
     }
-    unlisten = await listen<InspectorSnapshot>("inspector-snapshot", (e) => {
-      snapshot = e.payload;
-    });
+  }
+
+  // Stop the per-second feed while the window is hidden (closed to the tray
+  // or minimized): nobody sees it, and the WebView keeps paying for it.
+  function onVisibility() {
+    const visible = document.visibilityState === "visible";
+    void coreInspectorSetActive(visible);
+    if (visible) void resync();
+  }
+
+  onMount(async () => {
+    void profileStore.load();
+    // Tell the daemon this page is live so it pushes updates while we're here.
+    void coreInspectorSetActive(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", onVisibility);
+    // Initial pull; after that the daemon pushes at most one update per second
+    // (only rows closed since the previous push), only when something changed.
+    await resync();
+    unlisten = await listen<InspectorSnapshot>("inspector-snapshot", (e) => apply(e.payload));
   });
 
   onDestroy(() => {
     unlisten?.();
+    document.removeEventListener("visibilitychange", onVisibility);
     void coreInspectorSetActive(false);
   });
 </script>
