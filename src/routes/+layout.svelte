@@ -9,7 +9,13 @@
   import { fly } from "svelte/transition";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
-  import { coreStart, crashDumpListUnseen, crashDumpRead, crashDumpDismiss } from "$lib/core/api";
+  import {
+    coreStart,
+    coreSyncConnectionAskWindow,
+    crashDumpListUnseen,
+    crashDumpRead,
+    crashDumpDismiss,
+  } from "$lib/core/api";
   import { toast } from "svelte-sonner";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { profileStore } from "$lib/stores/profile.svelte";
@@ -180,6 +186,23 @@
     if (err instanceof Error) return err.message;
     return "Unknown startup error";
   }
+
+  // The connection-ask popup is a whole WebView, so it only exists while the
+  // active profile has Connection Ask on. The main window owns this: its
+  // profile store sees every path that changes the setting (toggle, profile
+  // switch, import).
+  // Booleans, so the effect re-runs only when the setting actually flips,
+  // not on every profile refresh.
+  const profileLoaded = $derived(profileStore.profile !== null);
+  const connectionAskEnabled = $derived(
+    profileStore.profile?.local_proxy?.connection_ask?.enabled ?? false,
+  );
+  $effect(() => {
+    if (bare || !profileLoaded) return;
+    void coreSyncConnectionAskWindow(connectionAskEnabled).catch((err) =>
+      console.error("Failed to sync the connection-ask window:", err),
+    );
+  });
 
   onMount(() => {
     // Tauri opens index.html by default; SvelteKit's Home route is /.

@@ -468,33 +468,18 @@ fn core_inspector_set_active(
     Ok(())
 }
 
-#[tauri::command]
-async fn core_open_connection_ask_window(
-    app: tauri::AppHandle,
-) -> Result<(), crate::error::CommandError> {
+const CONNECTION_ASK_LABEL: &str = "connection-ask";
+
+/// Build the hidden connection-ask popup. Its page listens for ask requests
+/// and shows itself, so it must exist whenever the feature is on.
+fn build_connection_ask_window(
+    app: &tauri::AppHandle,
+) -> Result<tauri::WebviewWindow, crate::error::CommandError> {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
 
-    // If the window already exists, just bring it to front
-    if let Some(win) = app.get_webview_window("connection-ask") {
-        let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize {
-            width: 680.0,
-            height: 650.0,
-        }));
-        #[cfg(target_os = "macos")]
-        {
-            let win_clone = win.clone();
-            let _ = app.run_on_main_thread(move || {
-                apply_clear_window(&win_clone);
-            });
-        }
-        let _ = win.show();
-        let _ = win.set_focus();
-        return Ok(());
-    }
-
-    let _window = WebviewWindowBuilder::new(
-        &app,
-        "connection-ask",
+    let window = WebviewWindowBuilder::new(
+        app,
+        CONNECTION_ASK_LABEL,
         WebviewUrl::App("connection-ask".into()),
     )
     .title("Connection Request")
@@ -512,12 +497,55 @@ async fn core_open_connection_ask_window(
 
     #[cfg(target_os = "macos")]
     {
-        let win_clone = _window.clone();
+        let win_clone = window.clone();
         let _ = app.run_on_main_thread(move || {
             apply_clear_window(&win_clone);
         });
     }
-    Ok(())
+    Ok(window)
+}
+
+/// Keep the connection-ask popup in step with the active profile's setting:
+/// create it (hidden) when Connection Ask is on, destroy it when it's off.
+/// The popup is a whole WebView (~150 MB), so it shouldn't idle in the
+/// background for users who never enable the feature.
+#[tauri::command]
+fn core_sync_connection_ask_window(
+    app: tauri::AppHandle,
+    enabled: bool,
+) -> Result<(), crate::error::CommandError> {
+    match (app.get_webview_window(CONNECTION_ASK_LABEL), enabled) {
+        (None, true) => build_connection_ask_window(&app).map(|_| ()),
+        (Some(win), false) => win
+            .destroy()
+            .map_err(|e| crate::error::CommandError::Internal(e.to_string())),
+        _ => Ok(()),
+    }
+}
+
+#[tauri::command]
+async fn core_open_connection_ask_window(
+    app: tauri::AppHandle,
+) -> Result<(), crate::error::CommandError> {
+    // If the window already exists, just bring it to front
+    if let Some(win) = app.get_webview_window(CONNECTION_ASK_LABEL) {
+        let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize {
+            width: 680.0,
+            height: 650.0,
+        }));
+        #[cfg(target_os = "macos")]
+        {
+            let win_clone = win.clone();
+            let _ = app.run_on_main_thread(move || {
+                apply_clear_window(&win_clone);
+            });
+        }
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+
+    build_connection_ask_window(&app).map(|_| ())
 }
 
 #[tauri::command]
@@ -1954,11 +1982,6 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             apply_mac_style(&_window);
 
-            if let Some(_ask) = app.get_webview_window("connection-ask") {
-                #[cfg(target_os = "macos")]
-                apply_clear_window(&_ask);
-            }
-
             let app_data_dir = app
                 .path()
                 .app_data_dir()
@@ -2117,6 +2140,7 @@ pub fn run() {
             crate::adapters::update_release::install_release_update,
             core_decide_connection_ask,
             core_open_connection_ask_window,
+            core_sync_connection_ask_window,
             core_clash_proxy_delay_test,
             core_rules,
             core_clash_api_config,
