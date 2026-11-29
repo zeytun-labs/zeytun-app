@@ -541,7 +541,17 @@ export type ConnDto = {
   endedAt: number | null;
   durationMs: number;
 };
-export type InspectorSnapshot = { active: ConnDto[]; recent: ConnDto[] };
+/** Inspector payload. `full` carries the whole recent buffer; otherwise
+ * `recent` holds only rows closed since the previous push. `recentEnd` counts
+ * every recent row ever pushed; `generation` changes when the buffer is cleared. */
+export type InspectorSnapshot = {
+  active: ConnDto[];
+  /** Newest first. */
+  recent: ConnDto[];
+  full: boolean;
+  recentEnd: number;
+  generation: number;
+};
 
 // --- CRUD Command DTOs ---
 
