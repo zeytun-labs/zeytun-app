@@ -20,24 +20,10 @@
         "minHeight": 700,
         "decorations": true,
         "visible": false
-      },
-      {
-        "label": "connection-ask",
-        "title": "Connection Request",
-        "width": 680,
-        "height": 650,
-        "minWidth": 680,
-        "minHeight": 650,
-        "decorations": false,
-        "alwaysOnTop": true,
-        "transparent": true,
-        "visible": false,
-        "skipTaskbar": true,
-        "url": "/connection-ask"
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'sha256-eCWd1xyUzk9abHj6PJYu9YIq+G8XOpZ75JcXbFMWFks=' 'sha256-uYqvlbec2BVX++nMKgeI63HAqLwuOYxQ3Vl2kMXGgfo='; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: blob:; connect-src 'self' ipc: http://ipc.localhost; font-src 'self' data:",
+      "csp": "default-src 'self'; script-src 'self' 'sha256-7DMjtChAq3PyUZaDIdvFiT3IhhKPUxsP9T7FFLCZC7U=' 'sha256-uYqvlbec2BVX++nMKgeI63HAqLwuOYxQ3Vl2kMXGgfo='; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: blob:; connect-src 'self' ipc: http://ipc.localhost; font-src 'self' data:",
       "assetProtocol": {
         "enable": true,
         "scope": [

@@ -392,6 +392,11 @@ export async function coreDecideConnectionAsk(input: {
   }
 }
 
+/** Create (hidden) or destroy the connection-ask popup to match the setting. */
+export function coreSyncConnectionAskWindow(enabled: boolean) {
+  return invoke<void>("core_sync_connection_ask_window", { enabled });
+}
+
 export function coreOpenConnectionAskWindow() {
   return invoke<void>("core_open_connection_ask_window");
 }
