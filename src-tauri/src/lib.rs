@@ -2,6 +2,7 @@
 pub mod ci_smoke;
 pub mod crash_dump;
 pub mod error;
+pub mod proxy_watchdog;
 
 pub mod adapters;
 pub mod core;
@@ -1990,6 +1991,37 @@ pub fn run() {
 
             let event_bus = Arc::new(EventBus::new(app.handle().clone()));
             app.manage(event_bus.clone());
+
+            // `pkill`, Ctrl+C in a terminal, and logout send SIGTERM/SIGINT/
+            // SIGHUP. Route them through the normal exit so the core stops and
+            // the system proxy is turned off; a second signal forces the exit
+            // if that cleanup hangs.
+            #[cfg(unix)]
+            {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    use tokio::signal::unix::{signal, SignalKind};
+                    let (Ok(mut term), Ok(mut int), Ok(mut hup)) = (
+                        signal(SignalKind::terminate()),
+                        signal(SignalKind::interrupt()),
+                        signal(SignalKind::hangup()),
+                    ) else {
+                        return;
+                    };
+                    for attempt in 0.. {
+                        tokio::select! {
+                            _ = term.recv() => {}
+                            _ = int.recv() => {}
+                            _ = hup.recv() => {}
+                        }
+                        if attempt == 0 {
+                            handle.exit(0);
+                        } else {
+                            std::process::exit(130);
+                        }
+                    }
+                });
+            }
 
             let core_manager = CoreManager::new(app_data_dir, resource_dir, event_bus)
                 .map_err(|err| io_error(format!("failed to initialize core manager: {}", err)))?;
