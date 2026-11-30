@@ -28,6 +28,11 @@ impl SystemProxyManager {
         // Record ownership *before* touching the OS so a crash mid-apply
         // still leaves a marker for the next launch to clean up.
         Self::mark_owned(host, port);
+        // Covers what no in-process cleanup can: SIGKILL, native crashes,
+        // force-quit. Needs the marker's directory to find it later.
+        if let Some(dir) = OWNERSHIP_MARKER.get().and_then(|path| path.parent()) {
+            crate::proxy_watchdog::ensure_started(dir);
+        }
         self.apply_enable(host, port)
     }
 
