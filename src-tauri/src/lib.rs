@@ -305,6 +305,7 @@ async fn core_start(
     state: tauri::State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<CoreRuntimeStatus, crate::error::CommandError> {
+    crate::clog!("[core] start requested");
     // macOS TUN: stage the root-owned config (admin prompt) *before* taking
     // the core lock for the start, so the prompt doesn't freeze every other
     // command. `start()` then finds the same config already staged and skips
@@ -509,18 +510,23 @@ fn build_connection_ask_window(
 /// Keep the connection-ask popup in step with the active profile's setting:
 /// create it (hidden) when Connection Ask is on, destroy it when it's off.
 /// The popup is a whole WebView (~150 MB), so it shouldn't idle in the
-/// background for users who never enable the feature.
+/// background for users who never enable the feature. Returns `true` when a
+/// new window was created, so the caller can wait for its page to be ready.
 #[tauri::command]
 fn core_sync_connection_ask_window(
     app: tauri::AppHandle,
     enabled: bool,
-) -> Result<(), crate::error::CommandError> {
+) -> Result<bool, crate::error::CommandError> {
     match (app.get_webview_window(CONNECTION_ASK_LABEL), enabled) {
-        (None, true) => build_connection_ask_window(&app).map(|_| ()),
+        (None, true) => {
+            crate::clog!("[connection-ask] creating window");
+            build_connection_ask_window(&app).map(|_| true)
+        }
         (Some(win), false) => win
             .destroy()
+            .map(|_| false)
             .map_err(|e| crate::error::CommandError::Internal(e.to_string())),
-        _ => Ok(()),
+        _ => Ok(false),
     }
 }
 
@@ -1960,6 +1966,20 @@ fn crash_dump_read(path: String) -> Result<String, crate::error::CommandError> {
         .ok_or_else(|| crate::error::CommandError::NotFound("crash dump not found".into()))
 }
 
+/// Record a frontend warning/error in the persistent log (and the crash-dump
+/// ring), tagged with the window it came from.
+#[tauri::command]
+fn log_frontend(window: tauri::Window, level: String, message: String) {
+    const MAX_CHARS: usize = 4000;
+    let level = match level.as_str() {
+        "error" | "warn" | "info" => level,
+        _ => "info".to_string(),
+    };
+    let mut message: String = message.chars().take(MAX_CHARS).collect();
+    message = message.replace('\n', " | ");
+    crate::clog!("[ui:{}] {level}: {message}", window.label());
+}
+
 /// Mark all crash dumps as seen.
 #[tauri::command]
 fn crash_dump_dismiss() {
@@ -2193,7 +2213,8 @@ pub fn run() {
             test_system_dns_lookup,
             crash_dump_list_unseen,
             crash_dump_read,
-            crash_dump_dismiss
+            crash_dump_dismiss,
+            log_frontend
         ])
         .build(app_context())
         .expect("error while building tauri application");

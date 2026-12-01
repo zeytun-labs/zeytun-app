@@ -2,8 +2,9 @@
   import { onMount } from "svelte";
   import { fade, scale } from "svelte/transition";
   import { cubicIn, cubicOut } from "svelte/easing";
-  import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+  import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
   import {
+    CONNECTION_ASK_READY_EVENT,
     coreDecideConnectionAsk,
     coreOpenConnectionAskWindow,
   } from "$lib/core/api";
@@ -16,6 +17,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import ProcessIcon from "../../routes/process/components/process-icon.svelte";
   import { ShineBorder } from "./magic/shine-border";
+  import { logToFile } from "$lib/log";
 
   // Match out: duration so hide doesn't clip the card.
   const HIDE_MS = 180;
@@ -134,7 +136,10 @@
   // Emptying the queue always drives a verified hide, so the window can never
   // linger empty on screen. Every queue mutation re-runs this effect.
   let rendered = $state(false);
+  let renderedAt = 0;
   let syncGen = 0;
+  let cardEl = $state<HTMLElement | null>(null);
+  let glowEl = $state<HTMLElement | null>(null);
 
   async function syncWindow(hasItems: boolean) {
     const gen = ++syncGen;
@@ -143,6 +148,10 @@
       await showAskWindow();
       if (gen !== syncGen) return; // a newer sync superseded this one
       rendered = true;
+      renderedAt = Date.now();
+      // `show()` resolving doesn't mean WebKit is painting yet; check that
+      // the card really became visible once its enter transition should be over.
+      setTimeout(() => void reconcile(), 600);
     } else {
       rendered = false; // let the leave transition play, then hide
       scheduleHide();
@@ -152,6 +161,45 @@
   $effect(() => {
     void syncWindow(queue.length > 0);
   });
+
+  // ── Self-heal ──────────────────────────────────────────────────────────
+  // The invariant above relies on event ordering we don't fully control
+  // (window creation, first paint, show(), transitions). This compares what
+  // is actually on screen with it and repairs any drift, so a visible window
+  // always has a visible card and an empty queue never leaves a window up.
+  let reconciling = false;
+  async function reconcile() {
+    if (!isAskWindow() || reconciling) return;
+    reconciling = true;
+    try {
+      const win = getCurrentWindow();
+      if (queue.length === 0) {
+        if (!hideTimer && (await win.isVisible())) {
+          logToFile("warn", "connection-ask: window visible with an empty queue; hiding");
+          await hideAskWindow();
+        }
+        return;
+      }
+      if (!rendered || Date.now() - renderedAt < 500) return;
+      if (!(await win.isVisible())) {
+        logToFile("warn", "connection-ask: pending request but window hidden; showing");
+        await showAskWindow();
+      }
+      const opacity = cardEl ? Number(getComputedStyle(cardEl).opacity) : 0;
+      if (opacity < 0.99) {
+        const animations = [cardEl, glowEl].flatMap((el) => el?.getAnimations() ?? []);
+        logToFile(
+          "warn",
+          `connection-ask: card not visible (opacity ${opacity}, ${animations.length} animation(s)); finishing them`,
+        );
+        for (const animation of animations) animation.finish();
+      }
+    } catch (err) {
+      console.error("connection-ask: reconcile failed", err);
+    } finally {
+      reconciling = false;
+    }
+  }
 
   const options = $derived.by(() => {
     const builtin = [{ tag: "direct", name: "Direct" }];
@@ -237,6 +285,12 @@
           }
         },
       );
+      // Tell the main window we're listening, so startup can let the core
+      // send requests.
+      if (isAskWindow()) {
+        logToFile("info", "connection-ask: listening for requests");
+        void emit(CONNECTION_ASK_READY_EVENT);
+      }
     })();
 
     const t = setInterval(() => {
@@ -244,6 +298,7 @@
       if (queue.some((q) => q.expiresAt <= now)) {
         queue = queue.filter((q) => q.expiresAt > now);
       }
+      void reconcile();
     }, 1000);
 
     return () => {
@@ -294,6 +349,7 @@
          window (WKWebView-safe: no mask, no fixed). Pixel gradients fade out
          completely before every window edge -> no clip line possible. -->
     <div
+      bind:this={glowEl}
       aria-hidden="true"
       class="pointer-events-none absolute left-0 right-0 top-0 bottom-0"
       in:fade={{ duration: 220 }}
@@ -304,6 +360,7 @@
     </div>
 
     <div
+      bind:this={cardEl}
       class="min-w-md bg-popover bg-no-repeat bg-size-[100%_150px] ring-foreground/5 dark:ring-foreground/10 grid rounded-4xl text-sm shadow-xl ring-1 outline-none bg-linear-to-r from-yellow-400 to-lime-500 to-40% relative overflow-hidden"
       data-tauri-drag-region
       in:scale={{ duration: 220, start: 0.92, opacity: 0, easing: cubicOut }}

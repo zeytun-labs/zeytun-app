@@ -392,10 +392,14 @@ export async function coreDecideConnectionAsk(input: {
   }
 }
 
-/** Create (hidden) or destroy the connection-ask popup to match the setting. */
+/** Create (hidden) or destroy the connection-ask popup to match the setting.
+ * Resolves `true` when a new window was created. */
 export function coreSyncConnectionAskWindow(enabled: boolean) {
-  return invoke<void>("core_sync_connection_ask_window", { enabled });
+  return invoke<boolean>("core_sync_connection_ask_window", { enabled });
 }
+
+/** Sent by the connection-ask page once it is listening for requests. */
+export const CONNECTION_ASK_READY_EVENT = "connection-ask-ready";
 
 export function coreOpenConnectionAskWindow() {
   return invoke<void>("core_open_connection_ask_window");

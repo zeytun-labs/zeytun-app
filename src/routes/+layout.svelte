@@ -10,8 +10,10 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import {
+    coreProfileGet,
     coreStart,
     coreSyncConnectionAskWindow,
+    CONNECTION_ASK_READY_EVENT,
     crashDumpListUnseen,
     crashDumpRead,
     crashDumpDismiss,
@@ -25,7 +27,7 @@
   import { geoipStore } from "$lib/stores/geoip.svelte";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
-  import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+  import { listen, once, type UnlistenFn } from "@tauri-apps/api/event";
   import { Spinner } from "$lib/components/ui/spinner";
 
   import "./layout.css";
@@ -43,6 +45,7 @@
   import CriticalBanner from "$lib/components/critical-banner.svelte";
   import { Toaster } from "$lib/components/ui/sonner/index.js";
   import { initFlagPolyfill } from "$lib/utils/flags";
+  import { installErrorLogging } from "$lib/log";
 
   initFlagPolyfill();
 
@@ -85,6 +88,33 @@
     }
   }
 
+  /** Create the connection-ask popup (when enabled) and wait until its page
+   * reports it is listening, at most a few seconds. */
+  async function prepareConnectionAskWindow() {
+    // Ask the backend directly: the profile store may not hold the profile
+    // yet (a concurrent refresh can supersede the initial load).
+    let enabled = false;
+    try {
+      enabled = (await coreProfileGet()).local_proxy?.connection_ask?.enabled ?? false;
+    } catch (err) {
+      console.error("Failed to read the Connection Ask setting:", err);
+    }
+    if (!enabled) return;
+    let markReady = () => {};
+    const ready = new Promise<void>((resolve) => (markReady = resolve));
+    const unlisten = await once(CONNECTION_ASK_READY_EVENT, () => markReady());
+    try {
+      const created = await coreSyncConnectionAskWindow(true);
+      if (created) {
+        await Promise.race([ready, new Promise((r) => setTimeout(r, 3000))]);
+      }
+    } catch (err) {
+      console.error("Failed to prepare the connection-ask window:", err);
+    } finally {
+      unlisten();
+    }
+  }
+
   async function runStartupSequence() {
     startupError = null;
     startupProgress = 15;
@@ -95,6 +125,10 @@
 
       await profileStore.load();
       startupProgress = 65;
+
+      // The popup must be listening before the core can send its first
+      // request, or that request lands on a page that is still loading.
+      await prepareConnectionAskWindow();
 
       // Start using the active profile's saved outbound mode.
       startupProgress = 80;
@@ -198,13 +232,16 @@
     profileStore.profile?.local_proxy?.connection_ask?.enabled ?? false,
   );
   $effect(() => {
-    if (bare || !profileLoaded) return;
+    // Startup creates the window itself, before the core starts
+    // (prepareConnectionAskWindow); this effect follows later changes.
+    if (bare || !profileLoaded || isAppInitializing) return;
     void coreSyncConnectionAskWindow(connectionAskEnabled).catch((err) =>
       console.error("Failed to sync the connection-ask window:", err),
     );
   });
 
   onMount(() => {
+    installErrorLogging();
     // Tauri opens index.html by default; SvelteKit's Home route is /.
     if (window.location.pathname === "/index.html") {
       void goto("/", { replaceState: true });

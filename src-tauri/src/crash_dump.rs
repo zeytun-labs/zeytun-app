@@ -29,14 +29,58 @@ pub fn set_dump_dir_override(dir: Option<PathBuf>) {
     }
 }
 
-/// Push a log line into the ring buffer and print it to stderr.
+/// Rotate the persistent log once it grows past this size (one backup kept).
+const LOG_FILE_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Open handle to the persistent log (`<app data>/logs/zeytun.log`).
+static LOG_FILE: Mutex<Option<fs::File>> = Mutex::new(None);
+
+/// Push a log line into the ring buffer, print it to stderr, and append it
+/// (timestamped) to the persistent log so problems can be diagnosed after
+/// the fact, not only from a crash dump.
 pub fn log(line: String) {
     eprintln!("{line}");
+    append_to_log_file(&line);
     if let Ok(mut ring) = LOG_RING.lock() {
         if ring.len() >= LOG_RING_CAP {
             ring.pop_front();
         }
         ring.push_back(line);
+    }
+}
+
+/// Path of the persistent log file (sibling of the crash-dump directory).
+pub fn log_file_path() -> Option<PathBuf> {
+    let dir = dump_dir()?.parent()?.join("logs");
+    fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("zeytun.log"))
+}
+
+fn append_to_log_file(line: &str) {
+    // Unit tests log through here too; keep them out of the real app log.
+    if cfg!(test) {
+        return;
+    }
+    let Ok(mut guard) = LOG_FILE.lock() else {
+        return;
+    };
+    let Some(path) = log_file_path() else {
+        return;
+    };
+    let too_big = fs::metadata(&path).is_ok_and(|m| m.len() > LOG_FILE_MAX_BYTES);
+    if too_big {
+        *guard = None;
+        let _ = fs::rename(&path, path.with_extension("log.1"));
+    }
+    if guard.is_none() {
+        *guard = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .ok();
+    }
+    if let Some(file) = guard.as_mut() {
+        let _ = writeln!(file, "{} {line}", utc_timestamp());
     }
 }
 
