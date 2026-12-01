@@ -1,4 +1,5 @@
 import { enable, isEnabled, disable } from '@tauri-apps/plugin-autostart';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { coreSetHideOnClose } from '$lib/core/api';
 
 export const SETTINGS_STORAGE_KEY = "zeytun-settings";
@@ -79,6 +80,13 @@ class SettingsStore {
         const parsed = JSON.parse(stored);
         this.settings = migrateSettings(parsed);
         if ((parsed.settingsVersion ?? 1) < SETTINGS_VERSION) this.save();
+      }
+
+      // OS-level sync belongs to the main window; popups (connection-ask)
+      // only need the stored values and lack the autostart permission.
+      if (getCurrentWindow().label !== "main") {
+        this.ready = true;
+        return;
       }
 
       // Sync real OS autostart state with the UI state.
