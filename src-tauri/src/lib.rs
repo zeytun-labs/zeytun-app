@@ -1,5 +1,6 @@
 #[cfg(feature = "ci-smoke")]
 pub mod ci_smoke;
+pub mod connection_ask;
 pub mod crash_dump;
 pub mod error;
 pub mod proxy_watchdog;
@@ -470,89 +471,23 @@ fn core_inspector_set_active(
     Ok(())
 }
 
-const CONNECTION_ASK_LABEL: &str = "connection-ask";
-
-/// Build the hidden connection-ask popup. Its page listens for ask requests
-/// and shows itself, so it must exist whenever the feature is on.
-fn build_connection_ask_window(
-    app: &tauri::AppHandle,
-) -> Result<tauri::WebviewWindow, crate::error::CommandError> {
-    use tauri::{WebviewUrl, WebviewWindowBuilder};
-
-    let window = WebviewWindowBuilder::new(
-        app,
-        CONNECTION_ASK_LABEL,
-        WebviewUrl::App("connection-ask".into()),
-    )
-    .title("Connection Request")
-    .inner_size(680.0, 650.0)
-    .min_inner_size(680.0, 650.0)
-    .max_inner_size(680.0, 650.0)
-    .resizable(false)
-    .always_on_top(true)
-    .decorations(false)
-    .transparent(true)
-    .skip_taskbar(true)
-    .visible(false)
-    .build()
-    .map_err(|e| crate::error::CommandError::Internal(e.to_string()))?;
-
-    #[cfg(target_os = "macos")]
-    {
-        let win_clone = window.clone();
-        let _ = app.run_on_main_thread(move || {
-            apply_clear_window(&win_clone);
-        });
-    }
-    Ok(window)
-}
-
-/// Keep the connection-ask popup in step with the active profile's setting:
-/// create it (hidden) when Connection Ask is on, destroy it when it's off.
-/// The popup is a whole WebView (~150 MB), so it shouldn't idle in the
-/// background for users who never enable the feature. Returns `true` when a
-/// new window was created, so the caller can wait for its page to be ready.
+/// Create the connection-ask popup ahead of time when the feature is on and
+/// destroy it when it's off. Returns `true` when a window was created.
 #[tauri::command]
 fn core_sync_connection_ask_window(
     app: tauri::AppHandle,
     enabled: bool,
 ) -> Result<bool, crate::error::CommandError> {
-    match (app.get_webview_window(CONNECTION_ASK_LABEL), enabled) {
-        (None, true) => {
-            crate::clog!("[connection-ask] creating window");
-            build_connection_ask_window(&app).map(|_| true)
-        }
-        (Some(win), false) => win
-            .destroy()
-            .map(|_| false)
-            .map_err(|e| crate::error::CommandError::Internal(e.to_string())),
-        _ => Ok(false),
-    }
+    connection_ask::set_enabled(&app, enabled)
 }
 
+/// Pending asks, oldest first. The popup pulls this on every mount, so a
+/// reloaded page shows the same requests again.
 #[tauri::command]
-async fn core_open_connection_ask_window(
-    app: tauri::AppHandle,
-) -> Result<(), crate::error::CommandError> {
-    // If the window already exists, just bring it to front
-    if let Some(win) = app.get_webview_window(CONNECTION_ASK_LABEL) {
-        let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize {
-            width: 680.0,
-            height: 650.0,
-        }));
-        #[cfg(target_os = "macos")]
-        {
-            let win_clone = win.clone();
-            let _ = app.run_on_main_thread(move || {
-                apply_clear_window(&win_clone);
-            });
-        }
-        let _ = win.show();
-        let _ = win.set_focus();
-        return Ok(());
-    }
-
-    build_connection_ask_window(&app).map(|_| ())
+fn connection_ask_queue(
+    queue: tauri::State<'_, connection_ask::AskQueue>,
+) -> Vec<connection_ask::PendingAsk> {
+    queue.snapshot()
 }
 
 #[tauri::command]
@@ -1163,6 +1098,8 @@ async fn core_network_policy_set(
     .await
 }
 
+// The arguments are the IPC payload; the frontend sends them by name.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command(rename_all = "snake_case")]
 async fn core_decide_connection_ask(
     id: String,
@@ -1173,9 +1110,11 @@ async fn core_decide_connection_ask(
     process_bundle: Option<String>,
     dest_host: Option<String>,
     group_by: Option<String>,
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), crate::error::CommandError> {
-    with_core_blocking(&state, move |core| {
+    let decided_id = id.clone();
+    let result = with_core_blocking(&state, move |core| {
         core.decide_connection_ask(
             id,
             outbound,
@@ -1187,7 +1126,17 @@ async fn core_decide_connection_ask(
             group_by,
         )
     })
-    .await
+    .await;
+    // Decided, or it can never be (the core restarted and forgot the id, or
+    // isn't running): either way it's off the queue.
+    let stale = matches!(&result, Err(e) if {
+        let message = format!("{e:?}").to_lowercase();
+        message.contains("not found") || message.contains("unavailable")
+    });
+    if result.is_ok() || stale {
+        connection_ask::resolve(&app, &decided_id);
+    }
+    result
 }
 
 #[tauri::command]
@@ -2011,6 +1960,10 @@ pub fn run() {
 
             let event_bus = Arc::new(EventBus::new(app.handle().clone()));
             app.manage(event_bus.clone());
+            app.manage(connection_ask::AskQueue::default());
+            connection_ask::spawn_expiry(app.handle().clone());
+            #[cfg(all(debug_assertions, unix))]
+            connection_ask::spawn_debug_trigger(app.handle().clone());
 
             // `pkill`, Ctrl+C in a terminal, and logout send SIGTERM/SIGINT/
             // SIGHUP. Route them through the normal exit so the core stops and
@@ -2191,8 +2144,8 @@ pub fn run() {
             crate::adapters::update_release::download_release_update,
             crate::adapters::update_release::install_release_update,
             core_decide_connection_ask,
-            core_open_connection_ask_window,
             core_sync_connection_ask_window,
+            connection_ask_queue,
             core_clash_proxy_delay_test,
             core_rules,
             core_clash_api_config,
