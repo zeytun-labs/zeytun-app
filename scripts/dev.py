@@ -75,7 +75,29 @@ def version() -> None:
     match = re.search(r'^version\s*=\s*"([^"]+)"', cargo, re.M)
     if not match or package != tauri or package != match[1]:
         raise ValueError(f"Version drift: package={package}, tauri={tauri}, cargo={match[1] if match else 'missing'}")
-    print(f"Versions OK: {package}")
+    problem = release_notes_problem(ROOT, package)
+    if problem:
+        raise ValueError(problem)
+    print(f"Versions OK: {package} (release notes: {release_notes_path(ROOT, package).relative_to(ROOT)})")
+
+
+def release_notes_path(root: Path, version: str) -> Path:
+    return root / "release-notes" / f"v{version}.md"
+
+
+def release_notes_problem(root: Path, version: str) -> str | None:
+    """Every version needs user-facing notes: they become the GitHub release
+    body and the notes shown in the in-app update dialog (latest.json)."""
+    path = release_notes_path(root, version)
+    if not path.is_file():
+        return (
+            f"Missing release notes: {path.relative_to(root)}. Write what changed for users "
+            "(see release-notes/README.md); they ship as the GitHub release body and the in-app update notes."
+        )
+    text = "\n".join(line for line in path.read_text().splitlines() if not line.lstrip().startswith("#"))
+    if not text.strip():
+        return f"Release notes are empty: {path.relative_to(root)}"
+    return None
 
 
 def repair_dev() -> None:
