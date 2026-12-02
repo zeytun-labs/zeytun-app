@@ -398,12 +398,28 @@ export function coreSyncConnectionAskWindow(enabled: boolean) {
   return invoke<boolean>("core_sync_connection_ask_window", { enabled });
 }
 
-/** Sent by the connection-ask page once it is listening for requests. */
-export const CONNECTION_ASK_READY_EVENT = "connection-ask-ready";
 
-export function coreOpenConnectionAskWindow() {
-  return invoke<void>("core_open_connection_ask_window");
+/** A held connection waiting for the user (owned by Rust's queue). */
+export type PendingAsk = {
+  id: string;
+  process_name: string;
+  process_path: string;
+  process_bundle: string | null;
+  dest_host: string;
+  dest_port: string;
+  group_by: string;
+  group_key: string | null;
+  timeout_ms: number;
+  expires_at_ms: number;
+};
+
+/** Current Connection Ask queue, oldest first. */
+export function connectionAskQueue() {
+  return invoke<PendingAsk[]>("connection_ask_queue");
 }
+
+/** Emitted by Rust with the whole queue after every change. */
+export const CONNECTION_ASK_QUEUE_EVENT = "connection-ask-queue";
 
 export function coreUpdateRulesets(ruleSets: import("./types").RuleSet[]) {
   return invoke<void>("core_update_rulesets", { rule_sets: ruleSets });

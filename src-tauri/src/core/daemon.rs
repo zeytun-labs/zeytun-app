@@ -302,6 +302,9 @@ pub fn start_daemon_listener(
             |next| {
                 if last_status != next {
                     last_status = next;
+                    if next != STATUS_RUNNING {
+                        crate::connection_ask::on_core_stopped(&app);
+                    }
                     let _ = app.emit("core-status-changed", next);
                 }
             },
@@ -453,6 +456,7 @@ async fn handle_core_events(mut stream: tonic::Streaming<pb::CoreEvent>, app: Ap
                         code = ev.code,
                     );
                 }
+                crate::connection_ask::on_core_event(&app, &ev.id, ev.scope, &ev.code, &ev.attrs);
                 let _ = app.emit(
                     "core-notification",
                     CoreEventPayload {
