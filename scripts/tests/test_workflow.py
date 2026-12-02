@@ -222,3 +222,27 @@ class ResourceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReleaseNotesTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+
+    def write(self, version, text):
+        path = self.root / "release-notes" / f"v{version}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def test_missing_notes_are_reported(self):
+        problem = dev.release_notes_problem(self.root, "1.2.3-beta")
+        self.assertIn("Missing release notes: release-notes/v1.2.3-beta.md", problem)
+
+    def test_headings_only_count_as_empty(self):
+        self.write("1.2.3-beta", "## Fixed\n\n## Improved\n")
+        self.assertIn("empty", dev.release_notes_problem(self.root, "1.2.3-beta"))
+
+    def test_notes_with_content_pass(self):
+        self.write("1.2.3-beta", "## Fixed\n- Something users notice.\n")
+        self.assertIsNone(dev.release_notes_problem(self.root, "1.2.3-beta"))

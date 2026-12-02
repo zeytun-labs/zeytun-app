@@ -58,6 +58,16 @@ jobs:
             exit 1
           fi
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          # `make version` already failed if these are missing or empty. They
+          # become the GitHub release body and latest.json's `notes`, which the
+          # in-app update dialog shows.
+          notes="release-notes/v$version.md"
+          delimiter="NOTES_$(openssl rand -hex 8)"
+          {
+            echo "notes<<$delimiter"
+            cat "$notes"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
           if [[ "$version" == *-* ]]; then
             echo 'prerelease=true' >> "$GITHUB_OUTPUT"
           else
@@ -87,6 +97,7 @@ jobs:
           tauriScript: tauri
           tagName: ${{ steps.metadata.outputs.tag }}
           releaseName: Zeytun v__VERSION__
+          releaseBody: ${{ steps.metadata.outputs.notes }}
           releaseDraft: true
           prerelease: ${{ steps.metadata.outputs.prerelease }}
           includeUpdaterJson: true
