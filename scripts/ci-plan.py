@@ -116,6 +116,19 @@ def select_plan(changed: list[str], *, full=False, installers=False,
                                                    checks=False, package=False, profile=profile)]})
 
 
+# Inputs to the Rust dependency cache key. Only `main` caches are visible to every PR.
+CACHE_INPUTS = {
+    "rust-toolchain.toml", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock",
+    ".github/actions/prepare-desktop/action.yml", ".github/workflows/ci.yml",
+}
+
+
+def merged_changes(changed: list[str]) -> list[str]:
+    """Branch protection requires an up-to-date PR whose CI tested this exact merge
+    tree, so a push to `main` only re-runs native work to refresh the shared cache."""
+    return [path for path in changed if path in CACHE_INPUTS]
+
+
 def git(*args: str) -> bytes:
     return subprocess.check_output(["git", *args], cwd=ROOT)
 
@@ -157,6 +170,8 @@ def main() -> None:
         if event_name == "push" and not changed:
             # Empty or unavailable push history gets full validation, never a false green.
             full = True
+        elif event_name == "push":
+            changed = merged_changes(changed)
     plan = select_plan(changed, full=full, installers=installers,
                        release_installers=release_installers, config_changed=config_changed)
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:

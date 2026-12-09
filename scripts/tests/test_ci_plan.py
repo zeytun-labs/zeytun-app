@@ -189,6 +189,28 @@ class HistoryTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     plan.changed_paths("unexpected", {})
 
+    def test_merged_push_only_refreshes_the_shared_rust_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            event = root / "event.json"
+            event.write_text("{}")
+            output = root / "output"
+            env = {"GITHUB_EVENT_PATH": str(event), "GITHUB_OUTPUT": str(output),
+                   "GITHUB_EVENT_NAME": "push", "CI_FULL_VALIDATION": "false",
+                   "CI_BUILD_INSTALLERS": "false", "CI_RELEASE_INSTALLERS": "false"}
+            cases = (
+                (["src-tauri/src/lib.rs", "src/routes/+page.svelte"], "native=false\n"),
+                (["src-tauri/src/lib.rs", "src-tauri/Cargo.lock"], "native=true\n"),
+                (["rust-toolchain.toml"], "native=true\n"),
+            )
+            for changed, expected in cases:
+                output.write_text("")
+                with patch.dict(os.environ, env), \
+                        patch.object(plan, "changed_paths", return_value=(changed, False)):
+                    plan.main()
+                self.assertIn(expected, output.read_text(), changed)
+                self.assertIn("frontend_tests=false\n", output.read_text(), changed)
+
     def test_manual_and_release_runs_force_validation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
