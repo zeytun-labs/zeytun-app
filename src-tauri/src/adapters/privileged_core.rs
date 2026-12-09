@@ -27,8 +27,21 @@ use std::{
 use sha2::{Digest, Sha256};
 
 /// Root-owned install prefix for the privileged core and its staged config.
-#[cfg(target_os = "macos")]
+///
+/// Each build identity gets its own prefix, like the ports in `constants.rs`.
+/// Installing a core deletes the other versions in `bin/`, so a shared prefix
+/// would let a `make dev` TUN session remove the installed app's setuid core
+/// and overwrite the config it is running.
+#[cfg(all(
+    target_os = "macos",
+    not(debug_assertions),
+    not(feature = "updater-lab")
+))]
 pub const PRIVILEGED_ROOT: &str = "/Library/Application Support/Zeytun";
+#[cfg(all(target_os = "macos", debug_assertions, not(feature = "updater-lab")))]
+pub const PRIVILEGED_ROOT: &str = "/Library/Application Support/Zeytun Dev";
+#[cfg(all(target_os = "macos", feature = "updater-lab"))]
+pub const PRIVILEGED_ROOT: &str = "/Library/Application Support/Zeytun Lab";
 
 static BUNDLED_CORE: OnceLock<PathBuf> = OnceLock::new();
 
