@@ -1,7 +1,12 @@
 # CI and releases
 
-Pull requests run CI against GitHub's merge commit. Pushes to `main` validate the
-merged change. Feature branches, including `windows`, do not also run push CI.
+Pull requests run CI against GitHub's merge commit. Branch protection requires the
+PR to be up to date, so that commit has the same tree `main` gets after merging.
+Pushes to `main` therefore skip native and frontend work unless the change affects
+the Rust dependency cache key (`rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`,
+the CI workflow or `prepare-desktop`); then native checks run again to refresh the
+cache that every PR restores from. Feature branches, including `windows`, do not
+also run push CI.
 Version tags run Release, which calls the same CI workflow for that exact revision
 before any signing credentials are made available. Manual CI runs validate all
 platforms; debug installer builds and optimized installer validation are explicit
@@ -31,8 +36,7 @@ configuration are build inputs.
 Automatic PR and `main` native builds use the debug profile, including selected DMG/NSIS
 installers. Tests, the unbundled app and debug installers use the same
 `updater-tools,ci-smoke` feature set. Local DNS checks follow the production-path
-tests; the updater-lab variant runs last to avoid switching back and recompiling
-the test library. Debug assertions remain enabled.
+tests. Debug assertions remain enabled.
 
 Before merging changes whose behavior depends on release optimization or
 `debug_assertions`, run optimized validation on the latest PR branch revision:
@@ -86,7 +90,10 @@ application. These checks cover installation, binary dependencies, embedded asse
 loading, WebView startup and IPC. They do not claim to exercise administrator
 prompts, a real VPN connection or every UI interaction.
 
-Production-feature Rust tests and updater-lab tests run separately. The macOS
+The `updater-lab` feature only changes ports, paths and whether the lab endpoint
+is accepted. Clippy compiles it through `--all-features`, and the updater security
+tests exercise both values of that switch directly, so CI does not recompile the
+crate to run them a second time. The macOS
 local DNS integration test uses localhost services; it does not rely on a public
 resolver. Live DB-IP availability is checked by the independent weekly Resource
 health workflow, outside the PR merge gate.

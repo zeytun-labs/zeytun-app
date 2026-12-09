@@ -187,11 +187,6 @@ jobs:
           SMOKE_PACKAGE: ${{ matrix.package }}
           SMOKE_PLATFORM: ${{ matrix.platform }}
         run: python scripts/ci-smoke.py --target "$RUST_TARGET" --platform "$SMOKE_PLATFORM" --package "$SMOKE_PACKAGE" --profile "$BUILD_PROFILE"
-      # Keep the alternate feature set last so it cannot invalidate production
-      # test artifacts before DNS checks or the native build.
-      - name: Test the updater laboratory feature
-        if: matrix.checks && matrix.platform == 'macos'
-        run: cargo test --manifest-path src-tauri/Cargo.toml --target "$RUST_TARGET" --locked --test updater_security --features updater-lab
       - name: Save unsigned installer for inspection
         if: matrix.package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
