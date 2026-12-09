@@ -40,6 +40,13 @@ pub const DEFAULT_HTTP_PORT: u16 = 16062;
 #[cfg(all(not(debug_assertions), not(feature = "updater-lab")))]
 pub const DEFAULT_HTTP_PORT: u16 = 6062;
 
+// The core's v2ray stats API. Separate per build identity like every other
+// port: a shared one made the second core to start die on bind.
+#[cfg(all(debug_assertions, not(feature = "updater-lab")))]
+pub const V2RAY_API_PORT: u16 = 11085;
+#[cfg(all(not(debug_assertions), not(feature = "updater-lab")))]
+pub const V2RAY_API_PORT: u16 = 10085;
+
 pub const LOCALHOST: &str = "127.0.0.1";
 
 // Wait & Retry Timeouts
@@ -72,3 +79,5 @@ pub const DEFAULT_MIXED_PORT: u16 = 26060;
 pub const DEFAULT_SOCKS_PORT: u16 = 26061;
 #[cfg(feature = "updater-lab")]
 pub const DEFAULT_HTTP_PORT: u16 = 26062;
+#[cfg(feature = "updater-lab")]
+pub const V2RAY_API_PORT: u16 = 12085;

@@ -522,7 +522,11 @@ impl ZeytunCoreConfigBuilder {
         });
 
         let v2ray_api = self.include_v2ray_api.then(|| V2RayApi {
-            listen: Some("127.0.0.1:10085".to_string()),
+            listen: Some(format!(
+                "{}:{}",
+                crate::core::constants::LOCALHOST,
+                crate::core::constants::V2RAY_API_PORT
+            )),
             stats: Some(V2RayApiStats {
                 enabled: Some(true),
                 inbounds: Some(inbound_tags),
