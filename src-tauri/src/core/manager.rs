@@ -794,15 +794,20 @@ impl CoreManager {
                 )))
             }
         };
+        let was_running = self.lifecycle.is_running();
         self.profile.local_proxy.mode = Some(inbound_mode);
         self.profile.normalize_policy_graph();
         self.db.save_local_proxy(&self.profile.local_proxy)?;
         // TUN mode changes require a full restart to add/remove network routes and privileges
         if let Err(e) = self.restart_if_running() {
-            // Revert mode if restart failed (e.g. UAC cancelled)
+            // Revert mode if restart failed (e.g. UAC cancelled), and bring the
+            // core back in that mode: the restart already stopped it.
             self.profile.local_proxy.mode = prev_mode;
             self.profile.normalize_policy_graph();
             let _ = self.db.save_local_proxy(&self.profile.local_proxy);
+            if was_running && !self.lifecycle.is_running() {
+                let _ = self.start_snapshot();
+            }
             return Err(e);
         }
         Ok(())

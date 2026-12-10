@@ -1,21 +1,24 @@
 // src-tauri/src/adapters/privileged_core.rs
 //
-// macOS TUN needs zeytun-core to run as root. Until the launchd helper
-// (docs/macos-privileged-core.md) lands, the core is a setuid-root binary, so
-// this module keeps everything a root process touches out of the user's reach:
+// macOS TUN needs zeytun-core to run as root. The app installs a launchd
+// helper once (one admin prompt): `zeytun-core helper`, run by launchd from a
+// root-owned copy of the bundled core. After that the app sends the helper
+// config *content* over a unix socket and the helper validates it, stages it
+// in its own root-owned directory and runs the core. See
+// docs/macos-privileged-core.md. This module keeps everything root touches
+// out of the user's reach:
 //
-//   * The setuid copy lives in a root-owned directory
-//     (`/Library/Application Support/Zeytun/bin`), never in app data.
+//   * The core copy lives in a root-owned directory
+//     (`/Library/Application Support/Zeytun/bin`), never in app data, as a
+//     plain 0755 binary. Nothing is setuid any more.
 //   * It is copied from the app bundle *as the user* into a root-owned temp
-//     file, and its SHA-256 is checked against the bundled copy before any
-//     chown/chmod. A file swapped in mid-install never gets the setuid bit.
-//   * The config it runs is staged into a root-owned directory
-//     (`.../Zeytun/run/config.json`, root:wheel 0600). zeytun-core refuses to
-//     run as root on any config that is not root-owned and non-writable by
-//     group/other, so a user-written config can no longer drive the root core.
+//     file and its SHA-256 is checked against the hash baked into the app
+//     before it is moved into place.
+//   * The launchd plist names that exact core and the installing user's uid;
+//     the helper only answers that uid.
 //
-// Non-TUN sessions never use this path: they run the unprivileged app-data
-// copy as the user.
+// Without the helper (TUN never used), sessions run the unprivileged
+// app-data copy as the user.
 
 use std::{
     fs,
@@ -97,19 +100,6 @@ pub fn is_trusted_root_file(uid: u32, mode: u32, setuid: bool) -> bool {
     uid == 0 && mode & 0o022 == 0 && (!setuid || mode & 0o4000 != 0)
 }
 
-/// True when `installed` is a root-owned setuid binary, not writable by
-/// group/other, whose bytes match `expected_sha256`.
-#[cfg(unix)]
-pub fn installed_core_is_trusted(installed: &Path, expected_sha256: &str) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let Ok(meta) = fs::symlink_metadata(installed) else {
-        return false;
-    };
-    meta.file_type().is_file()
-        && is_trusted_root_file(meta.uid(), meta.mode(), true)
-        && verify_sha256(installed, expected_sha256).is_ok()
-}
-
 /// Delete setuid binaries left in a user-writable directory by older builds
 /// (which made the app-data copy setuid-root). Their directory belongs to the
 /// user, so unlinking works without privileges. Returns what was removed.
@@ -167,19 +157,6 @@ pub fn privileged_core_path() -> PathBuf {
         .join(format!("zeytun-core-{}", env!("CARGO_PKG_VERSION")))
 }
 
-#[cfg(target_os = "macos")]
-pub fn staged_config_path() -> PathBuf {
-    Path::new(PRIVILEGED_ROOT).join("run").join("config.json")
-}
-
-/// SHA-256 of the staged config, written by the privileged script (root-owned,
-/// world-readable). The staged config itself is 0600, so this is how the app
-/// learns what root is currently running without another prompt.
-#[cfg(target_os = "macos")]
-fn staged_config_hash_path() -> PathBuf {
-    Path::new(PRIVILEGED_ROOT).join("run").join("config.sha256")
-}
-
 /// SHA-256 of the bundled core, baked in by `build.rs` from
 /// `resources/bin/<platform>/zeytun-core`. It lives inside the code-signed app
 /// binary, so replacing the core inside the .app cannot also replace the hash
@@ -200,35 +177,160 @@ pub fn expected_core_sha256(bundled: &Path) -> Result<String, String> {
     }
 }
 
-/// True when root has already staged exactly `config_sha256`: the marker
-/// and staged config are root-owned and not writable by group/other, and the
-/// marker matches. Only root can write either file, so a match means root is
-/// set up to run this content and no new prompt is needed.
+/// launchd label of the privileged helper, one per build identity like
+/// `PRIVILEGED_ROOT`, so a dev build never replaces the installed app's helper.
+#[cfg(all(
+    target_os = "macos",
+    not(debug_assertions),
+    not(feature = "updater-lab")
+))]
+pub const HELPER_LABEL: &str = "com.zeytun.helper";
+#[cfg(all(target_os = "macos", debug_assertions, not(feature = "updater-lab")))]
+pub const HELPER_LABEL: &str = "com.zeytun.helper.dev";
+#[cfg(all(target_os = "macos", feature = "updater-lab"))]
+pub const HELPER_LABEL: &str = "com.zeytun.helper.lab";
+
 #[cfg(target_os = "macos")]
-fn staged_config_matches(config_sha256: &str) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let trusted = |path: &Path| {
-        fs::symlink_metadata(path).is_ok_and(|meta| {
-            meta.file_type().is_file() && is_trusted_root_file(meta.uid(), meta.mode(), false)
-        })
-    };
-    let marker = staged_config_hash_path();
-    trusted(&staged_config_path())
-        && trusted(&marker)
-        && fs::read_to_string(&marker)
-            .is_ok_and(|stored| stored.trim().eq_ignore_ascii_case(config_sha256))
+pub fn helper_socket_path() -> PathBuf {
+    Path::new(PRIVILEGED_ROOT).join("run").join("helper.sock")
 }
 
-/// Runs as root inside one admin prompt. Arguments arrive as positional
-/// parameters, never spliced into the script text:
-///   $1 caller uid   $2 bundled core   $3 expected sha256 ("-" = keep core)
-///   $4 user config  $5 root prefix    $6 core file name
-/// Sources are read with `sudo -u` as the caller, so a symlink in a user path
-/// cannot make root copy a file the user could not read themselves.
 #[cfg(target_os = "macos")]
-const PRIVILEGED_SCRIPT: &str = r##"set -eu
-umask 077
-uid="$1"; src_core="$2"; expected="$3"; src_cfg="$4"; root="$5"; core_name="$6"
+fn helper_plist_path() -> PathBuf {
+    Path::new("/Library/LaunchDaemons").join(format!("{HELPER_LABEL}.plist"))
+}
+
+/// True when `installed` is a root-owned binary, not writable by group or
+/// other, whose bytes match `expected_sha256`. A setuid bit left by older
+/// installs is tolerated here; installing the helper clears it.
+#[cfg(unix)]
+pub fn installed_core_is_trusted(installed: &Path, expected_sha256: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(meta) = fs::symlink_metadata(installed) else {
+        return false;
+    };
+    meta.file_type().is_file()
+        && is_trusted_root_file(meta.uid(), meta.mode(), false)
+        && verify_sha256(installed, expected_sha256).is_ok()
+}
+
+/// Hashing the ~90 MB core on every start is wasteful, so the trust check is
+/// remembered for the file's (size, mtime). Root replacing the file changes
+/// both; nobody else can write it.
+#[cfg(target_os = "macos")]
+fn installed_core_is_trusted_cached(installed: &Path, expected_sha256: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    use std::sync::Mutex;
+    type Key = (PathBuf, u64, i64, i64, String);
+    static CACHE: Mutex<Option<Key>> = Mutex::new(None);
+    let Ok(meta) = fs::symlink_metadata(installed) else {
+        return false;
+    };
+    let key = (
+        installed.to_path_buf(),
+        meta.size(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+        expected_sha256.to_string(),
+    );
+    if let Ok(cache) = CACHE.lock() {
+        if cache.as_ref() == Some(&key) {
+            return meta.file_type().is_file()
+                && is_trusted_root_file(meta.uid(), meta.mode(), false);
+        }
+    }
+    let trusted = installed_core_is_trusted(installed, expected_sha256);
+    if trusted {
+        if let Ok(mut cache) = CACHE.lock() {
+            *cache = Some(key);
+        }
+    }
+    trusted
+}
+
+/// The plist launchd runs, for the core this app version ships and this
+/// user. Only root can write it.
+#[cfg(target_os = "macos")]
+fn helper_plist(core: &Path, uid: u32) -> String {
+    let core = xml_escape(&core.to_string_lossy());
+    let socket = xml_escape(&helper_socket_path().to_string_lossy());
+    let log = xml_escape(
+        &Path::new(PRIVILEGED_ROOT)
+            .join("run")
+            .join("helper.log")
+            .to_string_lossy(),
+    );
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>{HELPER_LABEL}</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>{core}</string>
+		<string>helper</string>
+		<string>--socket</string>
+		<string>{socket}</string>
+		<string>--uid</string>
+		<string>{uid}</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>{log}</string>
+	<key>StandardErrorPath</key>
+	<string>{log}</string>
+</dict>
+</plist>
+"#
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// True when the helper for this app version and user is installed and
+/// answering: the root-owned core matches the bundled hash, the plist runs
+/// exactly that core for this uid, and the socket handshakes. Anything else
+/// (first use, app update, another user) needs `install_helper`.
+#[cfg(target_os = "macos")]
+pub fn helper_is_current() -> bool {
+    let Some(bundled) = bundled_core_source() else {
+        return false;
+    };
+    let Ok(expected) = expected_core_sha256(bundled) else {
+        return false;
+    };
+    let core = privileged_core_path();
+    let uid = unsafe { libc::getuid() };
+    installed_core_is_trusted_cached(&core, &expected)
+        && fs::read_to_string(helper_plist_path())
+            .is_ok_and(|plist| plist == helper_plist(&core, uid))
+        && crate::adapters::helper_client::probe(&helper_socket_path())
+}
+
+/// Runs as root inside the single admin prompt that installs the helper.
+/// Arguments arrive as positional parameters, never spliced into the script:
+///   $1 caller uid   $2 bundled core   $3 expected sha256 ("-" = keep core)
+///   $4 root prefix  $5 core file name $6 launchd label  $7 plist path
+///   $8 plist body
+/// The core is read with `sudo -u` as the caller, so a symlink in a user path
+/// cannot make root copy a file the user could not read themselves, and it
+/// is hashed before it becomes root-owned. Older installs' setuid core and
+/// staged config are removed: the helper replaces both.
+#[cfg(target_os = "macos")]
+const HELPER_INSTALL_SCRIPT: &str = r##"set -eu
+umask 022
+uid="$1"; src_core="$2"; expected="$3"; root="$4"; core_name="$5"; label="$6"; plist="$7"; body="$8"
 for d in "$root" "$root/bin" "$root/run"; do
   if [ -L "$d" ]; then echo "refusing symlinked $d" >&2; exit 2; fi
   mkdir -p "$d"; chown root:wheel "$d"; chmod 755 "$d"
@@ -240,53 +342,39 @@ if [ "$expected" != "-" ]; then
   if [ "$actual" != "$expected" ]; then
     rm -f "$tmp"; echo "zeytun-core SHA-256 mismatch: refusing to install" >&2; exit 3
   fi
-  chown root:wheel "$tmp"; chmod 4755 "$tmp"; mv -f "$tmp" "$root/bin/$core_name"
-  for old in "$root"/bin/zeytun-core-*; do
-    if [ "$old" != "$root/bin/$core_name" ]; then rm -f "$old"; fi
-  done
+  mv -f "$tmp" "$root/bin/$core_name"
 fi
-tmp=$(mktemp "$root/run/.config.XXXXXX")
-/usr/bin/sudo -n -u "#$uid" /bin/cat -- "$src_cfg" > "$tmp"
-chown root:wheel "$tmp"; chmod 600 "$tmp"
-sum=$(mktemp "$root/run/.config-sha.XXXXXX")
-/usr/bin/shasum -a 256 "$tmp" | /usr/bin/cut -d' ' -f1 > "$sum"
-chown root:wheel "$sum"; chmod 644 "$sum"
-mv -f "$tmp" "$root/run/config.json"
-mv -f "$sum" "$root/run/config.sha256"
+chown root:wheel "$root/bin/$core_name"; chmod 755 "$root/bin/$core_name"
+for old in "$root"/bin/zeytun-core-*; do
+  if [ "$old" != "$root/bin/$core_name" ]; then rm -f "$old"; fi
+done
+rm -f "$root/run/config.json" "$root/run/config.sha256"
+/bin/launchctl bootout "system/$label" 2>/dev/null || true
+tmp=$(mktemp "/Library/LaunchDaemons/.zeytun-helper.XXXXXX")
+printf '%s' "$body" > "$tmp"
+chown root:wheel "$tmp"; chmod 644 "$tmp"; mv -f "$tmp" "$plist"
+/bin/launchctl bootstrap system "$plist"
 "##;
 
-/// Make sure the root-owned core is installed and current, and stage
-/// `user_config` next to it. Shows the macOS admin prompt. Returns the paths
-/// to spawn: (privileged core, staged config).
+/// Stops the helper (and with it the core it runs), removes its plist and
+/// the whole root-owned prefix. The prefix is checked against the known
+/// install locations so a bad argument can never `rm -rf` anything else.
 #[cfg(target_os = "macos")]
-pub fn prepare_privileged_launch(user_config: &Path) -> Result<(PathBuf, PathBuf), String> {
+const HELPER_UNINSTALL_SCRIPT: &str = r##"set -eu
+label="$1"; plist="$2"; root="$3"
+case "$root" in
+  "/Library/Application Support/Zeytun"|"/Library/Application Support/Zeytun Dev"|"/Library/Application Support/Zeytun Lab") ;;
+  *) echo "refusing to remove $root" >&2; exit 2 ;;
+esac
+/bin/launchctl bootout "system/$label" 2>/dev/null || true
+rm -f "$plist"
+rm -rf "$root"
+"##;
+
+/// Run `script` as root behind the macOS admin prompt.
+#[cfg(target_os = "macos")]
+fn run_as_admin(script: &str, args: &[&std::ffi::OsStr]) -> Result<(), String> {
     use std::process::Command;
-
-    let bundled = bundled_core_source()
-        .ok_or("Bundled zeytun-core not found; cannot install the privileged core")?;
-    let expected = expected_core_sha256(bundled)?;
-    let core = privileged_core_path();
-    let core_trusted = installed_core_is_trusted(&core, &expected);
-
-    // Nothing to do when root already runs this exact config on a trusted
-    // core: no prompt for an unchanged config (restart, login autostart).
-    let config_sha256 = sha256_file(user_config)?;
-    if core_trusted && staged_config_matches(&config_sha256) {
-        return Ok((core, staged_config_path()));
-    }
-
-    let core_arg = if core_trusted {
-        "-".to_string()
-    } else {
-        expected.clone()
-    };
-    let core_name = core
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or("invalid privileged core path")?
-        .to_string();
-    let uid = unsafe { libc::getuid() }.to_string();
-
     let output = Command::new("osascript")
         .args([
             "-e",
@@ -304,40 +392,103 @@ pub fn prepare_privileged_launch(user_config: &Path) -> Result<(PathBuf, PathBuf
             "-e",
             "end run",
         ])
-        .arg(PRIVILEGED_SCRIPT)
-        .arg(&uid)
-        .arg(bundled)
-        .arg(&core_arg)
-        .arg(user_config)
-        .arg(PRIVILEGED_ROOT)
-        .arg(&core_name)
+        .arg(script)
+        .args(args)
         .output()
         .map_err(|e| format!("Failed to execute osascript: {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if stderr.contains("SHA-256 mismatch") {
-            return Err(
-                "The bundled zeytun-core changed during install and was not trusted. Reinstall Zeytun."
-                    .to_string(),
-            );
-        }
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.contains("SHA-256 mismatch") {
         return Err(
-            "TUN mode requires administrator approval. Please grant permissions when prompted."
+            "The bundled zeytun-core changed during install and was not trusted. Reinstall Zeytun."
                 .to_string(),
         );
     }
+    if stderr.contains("-128") {
+        return Err("Administrator approval was cancelled.".to_string());
+    }
+    Err(format!(
+        "Administrator approval is needed to install the Zeytun helper. {}",
+        stderr.trim()
+    ))
+}
 
-    // Belt and braces: never spawn a root core we cannot vouch for, and
-    // confirm root staged the content we validated (not a file swapped in
-    // between our hash and its copy).
+/// Install (or update) the privileged helper with one admin prompt, then
+/// wait until it answers. After this, TUN and every core start run through
+/// the helper without prompting.
+#[cfg(target_os = "macos")]
+pub fn install_helper() -> Result<(), String> {
+    use std::ffi::OsStr;
+
+    let bundled = bundled_core_source()
+        .ok_or("Bundled zeytun-core not found; cannot install the Zeytun helper")?;
+    let expected = expected_core_sha256(bundled)?;
+    let core = privileged_core_path();
+    let core_arg = if installed_core_is_trusted(&core, &expected) {
+        "-".to_string()
+    } else {
+        expected.clone()
+    };
+    let core_name = core
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("invalid privileged core path")?
+        .to_string();
+    let uid = unsafe { libc::getuid() };
+    let uid_arg = uid.to_string();
+    let plist = helper_plist_path();
+    let body = helper_plist(&core, uid);
+
+    run_as_admin(
+        HELPER_INSTALL_SCRIPT,
+        &[
+            OsStr::new(&uid_arg),
+            bundled.as_os_str(),
+            OsStr::new(&core_arg),
+            OsStr::new(PRIVILEGED_ROOT),
+            OsStr::new(&core_name),
+            OsStr::new(HELPER_LABEL),
+            plist.as_os_str(),
+            OsStr::new(&body),
+        ],
+    )?;
+
+    // Belt and braces: never talk to a helper running a core we cannot
+    // vouch for.
     if !installed_core_is_trusted(&core, &expected) {
-        return Err("Privileged zeytun-core failed verification after install".to_string());
+        return Err("The Zeytun helper's core failed verification after install".to_string());
     }
-    if !staged_config_matches(&config_sha256) {
-        return Err("The core config changed while it was being staged. Try again.".to_string());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !crate::adapters::helper_client::probe(&helper_socket_path()) {
+        if std::time::Instant::now() >= deadline {
+            return Err("The Zeytun helper was installed but did not start".to_string());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    Ok((core, staged_config_path()))
+    Ok(())
+}
+
+/// Whether a helper plist for this build is present (installed, maybe stale).
+#[cfg(target_os = "macos")]
+pub fn helper_installed() -> bool {
+    helper_plist_path().exists()
+}
+
+/// Remove the helper and its root-owned files (one admin prompt).
+#[cfg(target_os = "macos")]
+pub fn uninstall_helper() -> Result<(), String> {
+    use std::ffi::OsStr;
+    let plist = helper_plist_path();
+    run_as_admin(
+        HELPER_UNINSTALL_SCRIPT,
+        &[
+            OsStr::new(HELPER_LABEL),
+            plist.as_os_str(),
+            OsStr::new(PRIVILEGED_ROOT),
+        ],
+    )
 }
 
 #[cfg(test)]

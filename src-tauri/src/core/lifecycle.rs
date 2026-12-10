@@ -249,7 +249,15 @@ impl CoreLifecycle {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
             if !self.process_manager.is_running()? {
-                return Err("core exited before readiness".into());
+                // Give the pipe readers a moment to record the final lines.
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                let output = self.process_manager.recent_output();
+                let reason = output.lines().last().unwrap_or_default();
+                return Err(if reason.is_empty() {
+                    "core exited before readiness".into()
+                } else {
+                    format!("core exited before readiness: {reason}")
+                });
             }
             let mut request = ureq::get(&format!("http://{}/proxies", clash.controller()))
                 .timeout(std::time::Duration::from_secs(1));

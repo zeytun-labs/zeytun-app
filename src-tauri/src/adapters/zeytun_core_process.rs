@@ -17,11 +17,12 @@
 //            Drop can never catch (SIGKILL / Force Quit).
 
 use std::{
-    io::Read,
+    collections::VecDeque,
+    io::{BufRead, Read},
     path::Path,
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     thread,
     time::Duration,
 };
@@ -64,10 +65,18 @@ pub struct ZeytunCoreProcessManager {
     /// Unprivileged core (app data). Runs every non-TUN session and every
     /// `check`; never setuid.
     binary_path: PathBuf,
-    /// macOS: the running child is the root-owned core on a staged config.
+    /// macOS: session with the privileged helper, which runs the root core.
     #[cfg(target_os = "macos")]
-    privileged: std::sync::atomic::AtomicBool,
+    helper: crate::adapters::helper_client::HelperSession,
+    /// macOS: the current core runs inside the helper, not as our child.
+    #[cfg(target_os = "macos")]
+    via_helper: std::sync::atomic::AtomicBool,
+    /// Last lines the running core printed, so an exit after spawn can say why.
+    recent_output: Arc<Mutex<VecDeque<String>>>,
 }
+
+/// Lines of core output kept for error messages.
+const RECENT_OUTPUT_LINES: usize = 8;
 
 /// Capabilities the core needs for TUN + auto_route on Linux.
 #[cfg(target_os = "linux")]
@@ -105,6 +114,8 @@ fn linux_has_net_admin_cap(binary: &std::path::Path) -> bool {
 
 /// How long to keep retrying a start that fails only because a previous root
 /// core's sockets still hold our ports: 2*MSL on macOS (30s) plus margin.
+/// Only reachable when the helper was removed while it ran the core; with the
+/// helper, every session stays root and no port changes hands.
 #[cfg(target_os = "macos")]
 const PORT_RELEASE_WAIT: Duration = Duration::from_secs(35);
 #[cfg(target_os = "macos")]
@@ -155,53 +166,97 @@ impl ZeytunCoreProcessManager {
             job: Mutex::new(None),
             binary_path,
             #[cfg(target_os = "macos")]
-            privileged: std::sync::atomic::AtomicBool::new(false),
+            helper: crate::adapters::helper_client::HelperSession::new(
+                crate::adapters::privileged_core::helper_socket_path(),
+            ),
+            #[cfg(target_os = "macos")]
+            via_helper: std::sync::atomic::AtomicBool::new(false),
+            recent_output: Arc::new(Mutex::new(VecDeque::new())),
         }
+    }
+
+    /// The core's last output lines, newest last, without terminal colors.
+    pub fn recent_output(&self) -> String {
+        #[cfg(target_os = "macos")]
+        if self.uses_helper() {
+            return self
+                .helper
+                .status()
+                .map(|status| status.output.join("\n"))
+                .unwrap_or_default();
+        }
+        self.recent_output
+            .lock()
+            .map(|lines| lines.iter().cloned().collect::<Vec<_>>().join("\n"))
+            .unwrap_or_default()
     }
 
     pub fn start(&self, config_path: &str) -> Result<(), String> {
         // Validate with the unprivileged core, on the user's own file, before
-        // anything is staged or elevated.
+        // anything is elevated.
         self.check_config(config_path)?;
         self.ensure_setuid(config_path)?;
         #[cfg(target_os = "macos")]
-        let was_privileged = self.privileged.load(std::sync::atomic::Ordering::SeqCst);
-        let (binary, config) = self.resolve_launch(config_path)?;
-        let result = self.start_internal(&binary, &config);
-
-        // Leaving TUN: sockets the root core left in TIME_WAIT on our ports
-        // block an unprivileged bind for up to 2*MSL (30s on macOS); macOS
-        // won't share a port across users even with SO_REUSEADDR. The core
-        // avoids this on its control ports (SO_LINGER=0 as root), so this only
-        // covers leftovers such as proxy connections on the mixed inbound.
-        #[cfg(target_os = "macos")]
-        if was_privileged && !self.privileged.load(std::sync::atomic::Ordering::SeqCst) {
-            return retry_while_port_in_use(result, PORT_RELEASE_WAIT, || {
-                self.start_internal(&binary, &config)
-            });
+        {
+            let was_helper = self.uses_helper();
+            if self.should_use_helper(config_path)? {
+                return self.start_via_helper(config_path);
+            }
+            if was_helper {
+                let _ = self.helper.stop();
+                self.helper.disconnect();
+                self.via_helper
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+            let binary = self.binary_path.clone();
+            let result = self.start_internal(&binary, config_path);
+            // The helper was removed while its root core ran: that core's
+            // sockets in TIME_WAIT block an unprivileged bind for up to 2*MSL,
+            // since macOS won't share a port across users.
+            if was_helper {
+                return retry_while_port_in_use(result, PORT_RELEASE_WAIT, || {
+                    self.start_internal(&binary, config_path)
+                });
+            }
+            result
         }
-        result
+        #[cfg(not(target_os = "macos"))]
+        {
+            let binary = self.binary_path.clone();
+            self.start_internal(&binary, config_path)
+        }
     }
 
-    /// Which binary runs which config. On macOS a TUN config runs on the
-    /// root-owned core with a root-owned staged copy of the config (one admin
-    /// prompt); everything else runs unprivileged as the user.
     #[cfg(target_os = "macos")]
-    fn resolve_launch(&self, config_path: &str) -> Result<(PathBuf, String), String> {
-        use std::sync::atomic::Ordering;
-        if !config_uses_tun(config_path) {
-            self.privileged.store(false, Ordering::SeqCst);
-            return Ok((self.binary_path.clone(), config_path.to_string()));
-        }
-        let (core, staged) =
-            crate::adapters::privileged_core::prepare_privileged_launch(Path::new(config_path))?;
-        self.privileged.store(true, Ordering::SeqCst);
-        Ok((core, staged.to_string_lossy().into_owned()))
+    fn uses_helper(&self) -> bool {
+        self.via_helper.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    #[cfg(not(target_os = "macos"))]
-    fn resolve_launch(&self, config_path: &str) -> Result<(PathBuf, String), String> {
-        Ok((self.binary_path.clone(), config_path.to_string()))
+    /// Once the helper is installed every session runs through it, TUN or
+    /// not, so toggling TUN never moves the core between root and the user.
+    /// Without it, plain sessions stay unprivileged and the first TUN start
+    /// installs it (the only admin prompt).
+    #[cfg(target_os = "macos")]
+    fn should_use_helper(&self, config_path: &str) -> Result<bool, String> {
+        if crate::adapters::privileged_core::helper_is_current() {
+            return Ok(true);
+        }
+        if !config_uses_tun(config_path) {
+            return Ok(false);
+        }
+        crate::adapters::privileged_core::install_helper()?;
+        Ok(true)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn start_via_helper(&self, config_path: &str) -> Result<(), String> {
+        self.stop_child();
+        if let Ok(mut lines) = self.recent_output.lock() {
+            lines.clear();
+        }
+        self.via_helper
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.helper.start(Path::new(config_path)).map(|_| ())
     }
 
     /// Ensure the core binary has sufficient permissions before spawning.
@@ -308,8 +363,11 @@ impl ZeytunCoreProcessManager {
             ));
         }
 
-        drain_pipe(child.stdout.take());
-        drain_pipe(child.stderr.take());
+        if let Ok(mut lines) = self.recent_output.lock() {
+            lines.clear();
+        }
+        drain_pipe(child.stdout.take(), Arc::clone(&self.recent_output));
+        drain_pipe(child.stderr.take(), Arc::clone(&self.recent_output));
 
         // ---- Tier 3: launch the watchdog / job object ---------------------
         #[cfg(target_os = "windows")]
@@ -337,13 +395,6 @@ impl ZeytunCoreProcessManager {
     fn kill_orphaned_processes(&self) {
         let self_pid = std::process::id();
         let expected_canonical = std::fs::canonicalize(&self.binary_path).ok();
-        // The root-owned core (macOS TUN) is ours too. Its real uid is the
-        // user's, so a leftover one can still be signalled from here.
-        #[cfg(target_os = "macos")]
-        let privileged_canonical =
-            std::fs::canonicalize(crate::adapters::privileged_core::privileged_core_path()).ok();
-        #[cfg(not(target_os = "macos"))]
-        let privileged_canonical: Option<PathBuf> = None;
         let expected_name = self
             .binary_path
             .file_name()
@@ -365,7 +416,7 @@ impl ZeytunCoreProcessManager {
                 &expected_canonical,
                 process.exe().and_then(|p| std::fs::canonicalize(p).ok()),
             ) {
-                proc_exe == *expected || privileged_canonical.as_ref() == Some(&proc_exe)
+                proc_exe == *expected
             } else {
                 let name_matches = process
                     .name()
@@ -445,6 +496,16 @@ impl ZeytunCoreProcessManager {
     }
 
     pub fn stop(&self) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if self.uses_helper() {
+            return self.helper.stop();
+        }
+        self.stop_child();
+        Ok(())
+    }
+
+    /// Stop the unprivileged child core, if any.
+    fn stop_child(&self) {
         // Tier 2: tear the watchdog down first so it can't `kill -9` a PID that
         // may be reused after we reap the core.
         self.stop_watchdog();
@@ -454,33 +515,23 @@ impl ZeytunCoreProcessManager {
             *jg = None;
         }
 
-        let mut guard = self.child.lock().map_err(|e| e.to_string())?;
-
-        if let Some(mut child) = guard.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Ok(mut guard) = self.child.lock() {
+            if let Some(mut child) = guard.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
-
-        Ok(())
     }
 
     pub fn reload(&self, config_path: &str) -> Result<(), String> {
         self.check_config(config_path)?;
 
-        // The root core only reads its root-owned staged copy: restage it
-        // (admin prompt) before SIGHUP, or restart when TUN was toggled.
+        // The helper restages and restarts its root core from the config
+        // content we send; an unprivileged core that must now run TUN has to
+        // move into the helper. Neither needs a prompt once it is installed.
         #[cfg(target_os = "macos")]
-        {
-            use std::sync::atomic::Ordering;
-            let running_privileged = self.privileged.load(Ordering::SeqCst);
-            if running_privileged != config_uses_tun(config_path) {
-                return self.restart(config_path);
-            }
-            if running_privileged {
-                crate::adapters::privileged_core::prepare_privileged_launch(Path::new(
-                    config_path,
-                ))?;
-            }
+        if self.uses_helper() || config_uses_tun(config_path) {
+            return self.start(config_path);
         }
 
         let guard = self.child.lock().map_err(|e| e.to_string())?;
@@ -511,6 +562,10 @@ impl ZeytunCoreProcessManager {
     }
 
     pub fn is_running(&self) -> Result<bool, String> {
+        #[cfg(target_os = "macos")]
+        if self.uses_helper() {
+            return self.helper.status().map(|status| status.running);
+        }
         let mut guard = self.child.lock().map_err(|e| e.to_string())?;
         let Some(child) = guard.as_mut() else {
             return Ok(false);
@@ -527,6 +582,10 @@ impl ZeytunCoreProcessManager {
     }
 
     pub fn current_pid(&self) -> Result<Option<u32>, String> {
+        #[cfg(target_os = "macos")]
+        if self.uses_helper() {
+            return self.helper.status().map(|status| status.pid);
+        }
         let guard = self.child.lock().map_err(|e| e.to_string())?;
         Ok(guard.as_ref().map(|child| child.id()))
     }
@@ -591,16 +650,54 @@ fn read_pipe<T: Read>(pipe: Option<T>) -> String {
     output
 }
 
-fn drain_pipe<T>(pipe: Option<T>)
+/// Keep reading so the core never blocks on a full pipe, remembering only the
+/// last few lines for diagnostics.
+fn drain_pipe<T>(pipe: Option<T>, recent: Arc<Mutex<VecDeque<String>>>)
 where
     T: Read + Send + 'static,
 {
-    if let Some(mut pipe) = pipe {
+    if let Some(pipe) = pipe {
         thread::spawn(move || {
-            let mut buffer = [0_u8; 4096];
-            while matches!(pipe.read(&mut buffer), Ok(count) if count > 0) {}
+            let mut reader = std::io::BufReader::new(pipe);
+            let mut raw = Vec::new();
+            loop {
+                raw.clear();
+                match reader.read_until(b'\n', &mut raw) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                let line = strip_ansi(&String::from_utf8_lossy(&raw));
+                let line = line.trim();
+                if line.is_empty() {
+                    continue;
+                }
+                if let Ok(mut lines) = recent.lock() {
+                    if lines.len() == RECENT_OUTPUT_LINES {
+                        lines.pop_front();
+                    }
+                    lines.push_back(line.to_string());
+                }
+            }
         });
     }
+}
+
+/// Remove terminal color sequences (`ESC [ ... m`) from core log lines.
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            for next in chars.by_ref() {
+                if next.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 #[cfg(target_os = "windows")]
@@ -802,6 +899,26 @@ mod tests {
             || Err("bind: address already in use".into()),
         );
         assert!(super::is_port_in_use_error(&result.unwrap_err()));
+    }
+
+    #[test]
+    fn core_output_keeps_the_last_lines_without_colors() {
+        let text = (0..12)
+            .map(|i| format!("\u{1b}[31mFATAL\u{1b}[0m line {i}\n"))
+            .collect::<String>();
+        let recent = std::sync::Arc::new(std::sync::Mutex::new(Default::default()));
+        super::drain_pipe(
+            Some(std::io::Cursor::new(text.into_bytes())),
+            recent.clone(),
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while recent.lock().unwrap().back().map(String::as_str) != Some("FATAL line 11") {
+            assert!(std::time::Instant::now() < deadline, "drain did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let lines = recent.lock().unwrap();
+        assert_eq!(lines.len(), super::RECENT_OUTPUT_LINES);
+        assert_eq!(lines.front().map(String::as_str), Some("FATAL line 4"));
     }
 
     #[test]

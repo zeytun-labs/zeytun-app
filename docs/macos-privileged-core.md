@@ -2,10 +2,101 @@
 
 TUN mode needs root: creating a `utun` device and editing the routing table
 are privileged on macOS. This document covers how the app gives zeytun-core
-that privilege, what went wrong with the first approach, the stopgap that
-ships now, and the design we should move to.
+that privilege today, and the designs that came before it.
 
-## The problem with the original design
+## What ships now: the launchd helper
+
+The core doubles as a small root daemon, `zeytun-core helper`, managed by
+launchd. The app installs it the first time TUN is turned on. That install is
+the only admin prompt. After it, starting, stopping, reloading and turning TUN
+on or off never ask for a password.
+
+### Install
+
+`install_helper()` in `privileged_core.rs` runs one script as root through
+`osascript ... with administrator privileges`. The script:
+
+1. Creates `<root>/bin` and `<root>/run`, `root:wheel` 0755. `<root>` is
+   `/Library/Application Support/Zeytun`, `Zeytun Dev` or `Zeytun Lab`,
+   one per build identity.
+2. Copies the bundled core as the user (`sudo -u`) into a root-owned temp
+   file, checks its SHA-256 against the hash baked into the app binary
+   (`ZEYTUN_CORE_SHA256`), and moves it to `<root>/bin/zeytun-core-<version>`,
+   `root:wheel` 0755. Nothing is setuid.
+3. Writes `/Library/LaunchDaemons/com.zeytun.helper[.dev|.lab].plist`,
+   `root:wheel` 0644. It runs that exact core with
+   `helper --socket <root>/run/helper.sock --uid <installing uid>`, with
+   `RunAtLoad` and `KeepAlive` set.
+4. Removes the old setuid core and staged config, then `launchctl bootstrap`s
+   the plist.
+
+The app treats the helper as current only when the root-owned core matches the
+bundled hash, the plist on disk is byte-for-byte the one this build would
+write, and the socket answers the protocol handshake. An app update ships a
+new core, so it reinstalls the helper with one prompt.
+
+### Protocol
+
+One JSON object per line in each direction, over the unix socket:
+
+| Request | Effect |
+| --- | --- |
+| `{"op":"hello","version":1}` | Protocol handshake. |
+| `{"op":"start","config":{...}}` | Validate, stage `<root>/run/config.json` (`root:wheel` 0600), stop any running core, run `zeytun-core run -c config.json` as a child. |
+| `{"op":"stop"}` | SIGTERM, then SIGKILL after 3 seconds. |
+| `{"op":"status"}` | Running, PID, last 8 output lines, last exit. |
+
+The helper checks the peer with `LOCAL_PEERCRED` on every connection and
+closes connections from any uid other than `--uid`. A core belongs to the
+connection that started it. The app keeps that connection open for its whole
+life, so when the app quits or crashes the helper stops the core, which
+replaces the watchdog the unprivileged path uses.
+
+### Config policy
+
+The helper never reads a user file. It receives the config as content and
+runs `validateHelperConfig` (`cmd/sing-box/helper_policy.go` in zeytun-core)
+on it before staging:
+
+- Any string option whose key names a file is refused: `*_path` (except the
+  `process_path` matchers), `*directory`, `*_file(s)`, and `external_ui`.
+- `log.output` must be empty, `stdout` or `stderr`.
+- `experimental.cache_file.path` is pinned to `cache.db` inside `<root>/run`.
+- Rule-sets must be `remote` or `inline`, with no `path`; `geoip`/`geosite`
+  paths, `hosts` DNS files and API dashboards are refused.
+- Inbounds are limited to `mixed`, `tun`, `socks` and `http`, and services
+  to `api`. Outbound types that run programs or keep key and state files
+  (`tor`, `openconnect`, `openvpn`, `tailscale`, `ssh`) are refused.
+- The Clash and V2Ray controllers and the gRPC API must listen on loopback.
+
+The core's own rule still applies too: as root it only reads a config that
+root owns and that group and other cannot write.
+
+### Why TUN on/off no longer fails
+
+Once the helper is installed, every session runs through it, TUN or not.
+Turning TUN off is a root-to-root restart, so the new core can rebind ports
+that the old one's connections still hold in TIME_WAIT. Before, the
+unprivileged core could not bind them for up to 30 seconds, because macOS does
+not share a port across users.
+
+### Limits
+
+- **Callers are checked by uid, not code identity.** Zeytun has no Developer
+  ID, so there is no Team ID to pin with `SMAppService` or a code-signing
+  requirement. Any process running as that user can ask the helper to run a
+  config that passes the policy. That process can then route or capture
+  traffic, as it already can through the system proxy, but the policy denies
+  it any file read, write or execute as root.
+- **The Clash API** still uses CORS `*` and a fixed secret. With a root core
+  that deserves its own fix (a per-session secret and a restricted origin).
+- **Uninstall** is the "Remove" button on the Zeytun Helper card in the
+  Control Center. It boots the daemon out and deletes `<root>` and the plist,
+  again behind one admin prompt.
+
+## History
+
+### The problem with the original design
 
 Up to v0.1.0-beta, `grant_macos_core_privileges` ran
 
@@ -28,7 +119,7 @@ once, behind an admin prompt. After that:
 3. **The env was trusted.** `SUDO_UID`/`SUDO_GID` decided who owned files
    the root core created.
 
-## Option A: launchd privileged helper (recommended long-term)
+### Option A: launchd privileged helper (planned)
 
 A small root daemon registered with `SMAppService.daemon(plistName:)`
 (macOS 13+), shipped inside the signed app bundle at
@@ -71,7 +162,7 @@ Cons:
 
 Rough cost: 1–2 weeks including CI signing work.
 
-## Option B: hardened setuid core (shipping now)
+### Option B: hardened setuid core (shipped until the helper)
 
 Keep the setuid model, but make sure nothing the user can write reaches the
 root process.
@@ -109,7 +200,7 @@ What this does not fix, and the UX cost:
   inside the app bundle is caught. Replacing the whole signed app binary is
   out of scope (code signing / Gatekeeper).
 
-## Recommendation
+### Recommendation at the time
 
 Ship **Option B now**. It closes the passwordless root escalation and the
 planted-binary path with small changes we can test. Then build **Option A**
@@ -117,7 +208,7 @@ before leaving beta: the per-start password prompt is a real UX regression
 for TUN users, and a helper that receives intents instead of files is the
 only design where the root side never parses a user-written file.
 
-## Follow-ups
+### Follow-ups from Option B
 
 1. Option A: SMAppService daemon + XPC with a code-signing requirement.
 2. In the helper design, write the config from validated intent instead of

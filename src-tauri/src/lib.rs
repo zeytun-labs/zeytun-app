@@ -307,13 +307,10 @@ async fn core_start(
     app: tauri::AppHandle,
 ) -> Result<CoreRuntimeStatus, crate::error::CommandError> {
     crate::clog!("[core] start requested");
-    // macOS TUN: stage the root-owned config (admin prompt) *before* taking
-    // the core lock for the start, so the prompt doesn't freeze every other
-    // command. `start()` then finds the same config already staged and skips
-    // the prompt. Other paths that restart into TUN (profile switch, inbound
-    // mode, rule-set retry) still prompt under the lock when the config
-    // changed; the launchd helper in docs/macos-privileged-core.md removes
-    // that prompt entirely.
+    // macOS TUN: install the privileged helper (the one admin prompt) *before*
+    // taking the core lock, so the prompt doesn't freeze every other command.
+    // After that, `start()` and every later restart talk to the helper
+    // without prompting.
     #[cfg(target_os = "macos")]
     {
         let config_path = {
@@ -327,11 +324,15 @@ async fn core_start(
                 )
             }
         };
-        if let Some(path) = config_path.filter(|path| {
+        if config_path.is_some_and(|path| {
             crate::adapters::zeytun_core_process::config_uses_tun(&path.to_string_lossy())
         }) {
-            tauri::async_runtime::spawn_blocking(move || {
-                crate::adapters::privileged_core::prepare_privileged_launch(&path)
+            tauri::async_runtime::spawn_blocking(|| {
+                if crate::adapters::privileged_core::helper_is_current() {
+                    Ok(())
+                } else {
+                    crate::adapters::privileged_core::install_helper()
+                }
             })
             .await
             .map_err(|e| crate::error::CommandError::Internal(format!("task failed: {e}")))?
@@ -380,6 +381,46 @@ async fn core_stop(
     .await?;
     tray::sync_tray_ui(&app, snapshot);
     Ok(status)
+}
+
+/// Whether the macOS privileged helper is installed for this build.
+#[tauri::command]
+fn helper_installed() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        crate::adapters::privileged_core::helper_installed()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+/// Stop the core and remove the macOS privileged helper (one admin prompt).
+/// TUN installs it again on next use.
+#[tauri::command]
+async fn helper_uninstall(
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<(), crate::error::CommandError> {
+    #[cfg(target_os = "macos")]
+    {
+        let snapshot = with_core_blocking(&state, |core| {
+            if core.is_running() {
+                core.stop();
+            }
+            Ok(tray::TrayState::from_core(core))
+        })
+        .await?;
+        tray::sync_tray_ui(&app, snapshot);
+        tauri::async_runtime::spawn_blocking(crate::adapters::privileged_core::uninstall_helper)
+            .await
+            .map_err(|e| crate::error::CommandError::Internal(format!("task failed: {e}")))?
+            .map_err(crate::error::CommandError::Core)?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (state, app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -2111,6 +2152,8 @@ pub fn run() {
             core_clash_set_mode,
             core_set_mode,
             core_set_inbound_mode,
+            helper_installed,
+            helper_uninstall,
             core_set_system_proxy,
             core_set_allow_lan,
             core_set_log_level,
