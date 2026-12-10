@@ -13,6 +13,7 @@ pub mod network_policy;
 pub mod profile_document;
 pub mod storage;
 pub mod subscription;
+pub mod subscription_delete;
 pub mod subscription_refresh;
 pub mod temp_rule_gc;
 pub mod wake_monitor;

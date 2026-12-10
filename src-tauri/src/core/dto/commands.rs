@@ -2,9 +2,11 @@ use serde::{Deserialize, Serialize};
 
 use super::profile::ProxyPolicyType;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubscriptionDependencyKind {
+    /// A group that lost every member because of this delete.
+    EmptyPolicy,
     PolicyMember,
     PolicySelection,
     ProxyChain,
@@ -34,7 +36,122 @@ pub struct SubscriptionDeletePreview {
     /// Opaque, short-lived token bound to the observed DB and session revision.
     pub preview_token: String,
     pub proxy_tags: Vec<String>,
+    /// Every direct reference to one of the source's nodes.
     pub dependencies: Vec<SubscriptionDependency>,
+    /// What deleting the nodes would do under the recommended resolutions.
+    pub plan: SubscriptionDeletePlan,
+}
+
+/// The four things a resolution can do; which ones apply depends on the kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResolutionActionKind {
+    /// Point at another outbound instead.
+    Replace,
+    /// Drop the reference and keep the owner (leave a group, clear a detour,
+    /// DNS back to follow mode, default download policy).
+    Remove,
+    /// Delete the owner itself (rule, proxy, group).
+    Delete,
+    /// Keep the owner but turn it off.
+    Disable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ResolutionAction {
+    Replace { target: String },
+    Remove,
+    Delete,
+    Disable,
+}
+
+impl ResolutionAction {
+    pub fn kind(&self) -> ResolutionActionKind {
+        match self {
+            Self::Replace { .. } => ResolutionActionKind::Replace,
+            Self::Remove => ResolutionActionKind::Remove,
+            Self::Delete => ResolutionActionKind::Delete,
+            Self::Disable => ResolutionActionKind::Disable,
+        }
+    }
+}
+
+/// The one-click decision for every item the user did not override.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ResolutionStrategy {
+    #[default]
+    Recommended,
+    ReplaceWith {
+        target: String,
+    },
+    RemoveAll,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolutionOverride {
+    pub kind: SubscriptionDependencyKind,
+    pub owner: String,
+    pub action: ResolutionAction,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubscriptionDeleteResolutions {
+    #[serde(default)]
+    pub strategy: ResolutionStrategy,
+    #[serde(default)]
+    pub overrides: Vec<ResolutionOverride>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeletePlanItem {
+    pub kind: SubscriptionDependencyKind,
+    pub owner: String,
+    pub owner_label: String,
+    /// Display names of the removed nodes/groups this item points at.
+    pub targets: Vec<String>,
+    pub options: Vec<ResolutionActionKind>,
+    pub action: ResolutionAction,
+    /// True when an override, not the strategy, chose `action`.
+    pub overridden: bool,
+    /// Set for follow-on items: the label of the deleted owner that caused it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caused_by: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplaceTarget {
+    pub tag: String,
+    pub label: String,
+    /// "policy", "proxy" or "builtin".
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DeletePlanSummary {
+    pub replaced: usize,
+    pub removed: usize,
+    pub deleted: usize,
+    pub disabled: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SubscriptionDeletePlan {
+    pub items: Vec<DeletePlanItem>,
+    pub replace_targets: Vec<ReplaceTarget>,
+    pub summary: DeletePlanSummary,
+    /// Why this plan cannot be applied; the UI shows it and blocks Delete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubscriptionDeleteOutcome {
+    /// Restores the profile and the source if nothing changed since; short-lived.
+    pub undo_token: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +169,9 @@ pub struct DeleteSubscriptionInput {
     pub preview_token: String,
     pub confirmed: bool,
     pub mode: SubscriptionDeleteMode,
+    /// Only used with `DeleteNodes`; defaults to the recommended resolutions.
+    #[serde(default)]
+    pub resolutions: SubscriptionDeleteResolutions,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

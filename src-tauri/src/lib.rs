@@ -776,8 +776,28 @@ async fn core_subscription_delete_preview(
 async fn core_subscription_delete(
     input: DeleteSubscriptionInput,
     state: tauri::State<'_, AppState>,
-) -> Result<(), crate::error::CommandError> {
+) -> Result<crate::core::dto::SubscriptionDeleteOutcome, crate::error::CommandError> {
     with_core_blocking(&state, move |core| core.subscription_delete(input)).await
+}
+
+/// Dry run for the delete dialog: what the chosen resolutions would do.
+#[tauri::command(rename_all = "snake_case")]
+async fn core_subscription_delete_plan(
+    input: DeleteSubscriptionInput,
+    state: tauri::State<'_, AppState>,
+) -> Result<crate::core::dto::SubscriptionDeletePlan, crate::error::CommandError> {
+    with_core_blocking(&state, move |core| core.subscription_delete_plan(input)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn core_subscription_delete_undo(
+    undo_token: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), crate::error::CommandError> {
+    with_core_blocking(&state, move |core| {
+        core.subscription_delete_undo(&undo_token)
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -2144,6 +2164,8 @@ pub fn run() {
             core_subscription_refresh_all,
             core_subscription_delete_preview,
             core_subscription_delete,
+            core_subscription_delete_plan,
+            core_subscription_delete_undo,
             core_subscription_mark_summary_read,
             core_subscription_job_status,
             core_subscription_job_cancel,

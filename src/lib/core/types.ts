@@ -269,6 +269,7 @@ export type UpdateSubscriptionInput = {
 export type SubscriptionDeleteMode = "delete_nodes" | "keep_as_manual";
 
 export type SubscriptionDependencyKind =
+  | "empty_policy"
   | "policy_member"
   | "policy_selection"
   | "proxy_chain"
@@ -293,6 +294,56 @@ export type SubscriptionDeletePreview = {
   preview_token: string;
   proxy_tags: string[];
   dependencies: SubscriptionDependency[];
+  /** What deleting the nodes does under the recommended resolutions. */
+  plan: SubscriptionDeletePlan;
+};
+
+export type ResolutionActionKind = "replace" | "remove" | "delete" | "disable";
+
+export type ResolutionAction =
+  | { type: "replace"; target: string }
+  | { type: "remove" }
+  | { type: "delete" }
+  | { type: "disable" };
+
+export type ResolutionStrategy =
+  | { type: "recommended" }
+  | { type: "replace_with"; target: string }
+  | { type: "remove_all" };
+
+export type ResolutionOverride = {
+  kind: SubscriptionDependencyKind;
+  owner: string;
+  action: ResolutionAction;
+};
+
+export type SubscriptionDeleteResolutions = {
+  strategy: ResolutionStrategy;
+  overrides: ResolutionOverride[];
+};
+
+export type DeletePlanItem = {
+  kind: SubscriptionDependencyKind;
+  owner: string;
+  owner_label: string;
+  targets: string[];
+  options: ResolutionActionKind[];
+  action: ResolutionAction;
+  overridden: boolean;
+  caused_by?: string;
+};
+
+export type ReplaceTarget = {
+  tag: string;
+  label: string;
+  kind: "policy" | "proxy" | "builtin";
+};
+
+export type SubscriptionDeletePlan = {
+  items: DeletePlanItem[];
+  replace_targets: ReplaceTarget[];
+  summary: { replaced: number; removed: number; deleted: number; disabled: number };
+  error?: string;
 };
 
 export type DeleteSubscriptionInput = {
@@ -301,6 +352,7 @@ export type DeleteSubscriptionInput = {
   preview_token: string;
   confirmed: boolean;
   mode: SubscriptionDeleteMode;
+  resolutions?: SubscriptionDeleteResolutions;
 };
 
 export type RefreshStatus = "accepted" | "failed" | "stale" | "cancelled" | "paused";
