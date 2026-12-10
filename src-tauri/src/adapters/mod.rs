@@ -3,6 +3,8 @@ pub mod config_store;
 pub mod diagnostics;
 pub mod dns_lookup;
 pub mod geoip_update;
+#[cfg(target_os = "macos")]
+pub mod helper_client;
 pub mod ip_info;
 pub mod net_probe;
 pub mod privileged_core;

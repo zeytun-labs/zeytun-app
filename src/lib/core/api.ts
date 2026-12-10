@@ -270,6 +270,16 @@ export function appRequestElevation(): Promise<void> {
   return invoke<void>("app_request_elevation");
 }
 
+/** macOS: whether the privileged helper that runs the root core is installed. */
+export function helperInstalled(): Promise<boolean> {
+  return invoke<boolean>("helper_installed");
+}
+
+/** macOS: stop the core and remove the privileged helper (admin prompt). */
+export function helperUninstall(): Promise<void> {
+  return invoke<void>("helper_uninstall");
+}
+
 export function coreUpdateProxy(input: UpdateProxyInput) {
   return invoke<Proxy>("core_update_proxy", { input });
 }
