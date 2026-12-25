@@ -414,7 +414,11 @@ export type CreateProfileInput = {
   skip_auto_update?: boolean;
   update_interval_hours?: number;
   icon?: string | null;
+  /** Start with everything another profile has. */
+  copy_from?: string;
 };
+
+export type ProfileCounts = { id: string; servers: number; subscriptions: number; rules: number };
 
 export type UpdateProfileInput = {
   id: string;
@@ -501,8 +505,6 @@ export type TempRule = Rule & {
   expires_at: number;
   /** Session rule: no expiry (expires_at=0), dies on core reload. */
   session?: boolean;
-  /** Core ask session-cache key — used to invalidate on delete/edit. */
-  ask_group_key?: string;
 };
 
 export type CoreProfile = {
@@ -574,6 +576,75 @@ export type TrafficAnalytics = {
   top_policies: TrafficTopEntry[];
   top_processes: TrafficTopEntry[];
 };
+/** What one app used in a period. */
+export type AppUsage = { name: string; proxy_bytes: number; direct_bytes: number };
+export type UsageBucket = {
+  /** Hour or day number, counted from the start of the period. */
+  index: number;
+  proxy_bytes: number;
+  direct_bytes: number;
+};
+export type UsageReport = {
+  buckets: UsageBucket[];
+  top_processes: TrafficTopEntry[];
+};
+/** Epoch seconds, `until` not included. */
+export type UsageSpan = { since: number; until: number };
+/** Count only this app, website or these groups. */
+export type UsageFilter = { app?: string; site?: string; tags?: string[] };
+export type UsageEntry = {
+  name: string;
+  proxy_bytes: number;
+  direct_bytes: number;
+  /** Bytes of each day of the period. */
+  days: number[];
+  /** Bytes in the period this one is compared with. */
+  before: number;
+};
+export type UsageDetail = {
+  /** When the oldest stored traffic is from. */
+  first_ts: number | null;
+  /** Hours counted from `since`; empty ones are left out. */
+  hours: UsageBucket[];
+  before: number;
+  apps: UsageEntry[];
+  sites: UsageEntry[];
+  /** Groups. Traffic stored by older versions has its server here instead. */
+  tags: UsageEntry[];
+  flows: { app: string; tag: string; bytes: number }[];
+  /** Full addresses, when only one website is asked for. */
+  hosts: UsageEntry[];
+};
+/** A night the computer was online without anyone. Times are epoch seconds. */
+export type NightRow = {
+  id: number;
+  started_at: number;
+  ended_at: number;
+  apps: number;
+  sites: number;
+  bytes: number;
+  /** Never online before. */
+  new_apps: string[];
+};
+export type NightApp = {
+  name: string;
+  proxy_bytes: number;
+  direct_bytes: number;
+  sites: number;
+  /** The site and the group that got the most. */
+  top_site: string;
+  tag: string;
+  /** Slots counted from the start of the night. */
+  first: number;
+  last: number;
+  peak: number;
+};
+export type NightDetail = NightRow & {
+  slot_secs: number;
+  slots: UsageBucket[];
+  /** The biggest first. */
+  list: NightApp[];
+};
 export type TrafficFilter = "all" | "proxy";
 export type TrafficRange = "1h" | "6h" | "24h" | "7d" | "30d";
 export type TrafficCategory = "domain" | "policy" | "process";
@@ -585,7 +656,10 @@ export type ConnStatus = "active" | "completed" | "error";
 export type ConnDto = {
   id: string;
   status: ConnStatus;
+  /** Tag of the server it left through, or "direct" or "block". */
   policy: string;
+  /** Tag the rule sent it to: a group, or the same as `policy`. */
+  route: string;
   isProxy: boolean;
   processName: string;
   processPath: string;

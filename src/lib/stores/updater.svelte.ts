@@ -4,6 +4,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { toast } from "svelte-sonner";
 import { coreNetworkPolicyGet, coreProfileGet } from "$lib/core/api";
 import { errorMessage } from "$lib/errors";
+import { resumeAfterRestart } from "$lib/power";
 import { settingsStore } from "$lib/stores/settings.svelte";
 import { notificationStore, SCOPE_APP } from "$lib/stores/notifications.svelte";
 
@@ -24,8 +25,7 @@ export type UpdatePhase =
  * App-lifetime updater state.
  *
  * Lives outside the component tree so a check or a download keeps running — and
- * stays visible — across route changes and the settings dialog opening and
- * closing. Download and install are deliberately separate steps: the app is a
+ * stays visible — across route changes. Download and install are deliberately separate steps: the app is a
  * VPN client, so restarting it kills the tunnel and must be the user's call.
  */
 class UpdaterStore {
@@ -33,6 +33,8 @@ class UpdaterStore {
   update = $state<Update | null>(null);
   /** 0..1 during "downloading". */
   progress = $state(0);
+  /** The last check found nothing newer. */
+  upToDate = $state(false);
   /** Proxy the update itself should use, resolved when the check runs. */
   proxy = $state<string | null>(null);
   #timer: ReturnType<typeof setInterval> | null = null;
@@ -95,6 +97,7 @@ class UpdaterStore {
     this.phase = "checking";
     const previous = this.update;
     this.update = null;
+    this.upToDate = false;
     try {
       if (previous) await previous.close();
       this.proxy = await this.#resolveProxy();
@@ -115,13 +118,14 @@ class UpdaterStore {
         if (silent) this.#notifyAvailable(this.update.version);
       } else {
         this.phase = "idle";
+        this.upToDate = true;
         if (!silent) toast.success(settingsStore.settings.receivePrereleaseUpdates
           ? "Zeytun is up to date"
           : "No stable update available");
       }
     } catch (e) {
       this.phase = "idle";
-      if (!silent) toast.error("Update check failed", { description: errorMessage(e) });
+      if (!silent) toast.error("Couldn't check for updates", { description: errorMessage(e) });
       else console.error("Background update check failed:", e);
     }
   }
@@ -135,8 +139,7 @@ class UpdaterStore {
       // private mode / quota — toast anyway, worst case it repeats
     }
     notificationStore.pushNotification({
-      title: `Zeytun ${version} available`,
-      message: "A new version of Zeytun is ready to download",
+      title: `Zeytun ${version} is available`,
       severity: 1,
       scope: SCOPE_APP,
       code: "APP_UPDATE_AVAILABLE",
@@ -165,8 +168,7 @@ class UpdaterStore {
       this.phase = "ready";
       this.progress = 1;
       notificationStore.pushNotification({
-        title: `Zeytun ${this.update.version} ready`,
-        message: "Download complete. Restart to apply update.",
+        title: `Zeytun ${this.update.version} is ready`,
         severity: 1,
         scope: SCOPE_APP,
         code: "APP_UPDATE_READY",
@@ -179,13 +181,13 @@ class UpdaterStore {
       this.phase = "available";
       this.progress = 0;
       notificationStore.pushNotification({
-        title: "Update download failed",
+        title: "The update could not be downloaded",
         message: errorMessage(e),
         severity: 2,
         scope: SCOPE_APP,
         code: "APP_UPDATE_FAILED",
       });
-      toast.error("Update download failed", { description: errorMessage(e) });
+      toast.error("The update could not be downloaded", { description: errorMessage(e) });
     }
   }
 
@@ -194,6 +196,7 @@ class UpdaterStore {
     if (!this.update || this.phase !== "ready") return;
     try {
       await this.update.install();
+      if (settingsStore.settings.wasOn) resumeAfterRestart();
       await relaunch();
     } catch (e) {
       toast.error("Update install failed", { description: errorMessage(e) });

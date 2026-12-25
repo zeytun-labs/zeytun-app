@@ -47,7 +47,7 @@ test("the toast says what else a policy delete changed", () => {
     action: type === "replace" ? { type, target: "root-policy" } : { type },
   });
   expect(describeDeleteChanges([])).toBeUndefined();
-  expect(describeDeleteChanges([change("route", "replace", "a")])).toBe("1 rule now uses Global Proxy");
+  expect(describeDeleteChanges([change("route", "replace", "a")])).toBe("1 rule now uses Main group");
   expect(
     describeDeleteChanges([
       change("route", "replace", "a"),
@@ -56,5 +56,5 @@ test("the toast says what else a policy delete changed", () => {
       change("proxy_chain", "delete", "Chain"),
       change("policy_member", "remove", "Auto"),
     ]),
-  ).toBe("2 rules now use Global Proxy. 1 rule set now uses Global Proxy. Also deleted: Chain. Removed from: Auto");
+  ).toBe("2 rules now use Main group. 1 rule set now uses Main group. Also deleted: Chain. Removed from: Auto");
 });

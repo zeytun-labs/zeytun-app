@@ -11,17 +11,12 @@
 	let { ...restProps }: SonnerProps = $props();
 </script>
 
-<!--
-	Zeytun glass toast: inline vars on the toaster root override svelte-sonner's
-	theme defaults (inline style beats the [data-sonner-theme] stylesheet rules).
-	--normal-bg is translucent card + backdrop-blur from the :global block below
-	= same glass chrome as DashCard (bg-card/70 + border-border/40 + blur).
--->
+<!-- Inline vars on the toaster root override svelte-sonner's own theme. -->
 <Sonner
 	theme={restProps.theme ?? (themePreference.value === "system" ? "system" : themePreference.value)}
 	closeButton
 	class="toaster group"
-	style="--border-radius: 1rem; --normal-bg: color-mix(in oklab, var(--color-card) 72%, transparent); --normal-text: var(--color-card-foreground); --normal-border: color-mix(in oklab, var(--color-border) 60%, transparent); --normal-bg-hover: color-mix(in oklab, var(--color-card) 85%, transparent);"
+	style="--border-radius: 20px; --normal-bg: var(--color-card); --normal-text: var(--color-card-foreground); --normal-border: var(--color-border); --normal-bg-hover: var(--color-muted);"
 	{...restProps}
 >
 	{#snippet loadingIcon()}
@@ -37,33 +32,41 @@
 		<HugeiconsIcon icon={InformationCircleIcon} strokeWidth={2} class="size-4 text-muted-foreground" />
 	{/snippet}
 	{#snippet warningIcon()}
-		<HugeiconsIcon icon={Alert02Icon} strokeWidth={2} class="size-4 text-amber-500" />
+		<HugeiconsIcon icon={Alert02Icon} strokeWidth={2} class="size-4 text-warning" />
 	{/snippet}
 </Sonner>
 
 <style>
 	/* beats the component's own [data-styled='true'] rule via higher specificity */
 	:global([data-sonner-toaster] [data-sonner-toast][data-styled="true"]) {
-		backdrop-filter: blur(24px) saturate(1.5);
-		box-shadow: 0 8px 32px -4px rgb(0 0 0 / 0.15);
+		gap: 12px;
+		padding: 14px 16px;
+		box-shadow: 0 8px 32px -4px rgb(0 0 0 / 0.2);
+	}
+
+	:global([data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-title]) {
+		font-weight: 500;
+	}
+
+	:global([data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-description]) {
+		color: var(--color-muted-foreground);
+		font-size: 12px;
 	}
 
 	:global([data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button]),
 	:global([data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-cancel]) {
 		border-radius: 9999px;
-		height: 26px;
+		height: 32px;
 		padding-left: 12px;
 		padding-right: 12px;
-		font-size: 12px;
+		font-size: 13px;
 		font-weight: 500;
-		transition: opacity 150ms ease, transform 100ms ease;
+		background: var(--color-secondary);
+		color: var(--color-secondary-foreground);
+		transition: background-color 150ms ease;
 	}
 
 	:global([data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button]:hover) {
-		opacity: 0.9;
-	}
-
-	:global([data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button]:active) {
-		transform: scale(0.97);
+		background: var(--color-chart-5);
 	}
 </style>

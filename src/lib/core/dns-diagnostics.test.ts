@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { DnsLookupResult } from "./api";
-import { compareDnsAnswers, isFakeIp, lookupRecords, normalizeLookupDomain } from "./dns-diagnostics";
+import { compareDnsAnswers, isFakeIp, lookupRecords } from "./dns-diagnostics";
 
 function result(ips: string[], status: number | null = 0): DnsLookupResult {
   return {
@@ -40,11 +40,4 @@ test("complete DNS records retain sections, TTLs, and non-address data", () => {
 
 test("legacy address responses retain an answer fallback without invented TTLs", () => {
   expect(lookupRecords(result(["::1"]))).toEqual([{ name: "", data: "::1", record_type: "AAAA", ttl: null, section: "answer" }]);
-});
-
-test("lookup domain validation accepts DNS names and rejects URLs, ports, and empty labels", () => {
-  expect(normalizeLookupDomain("  Example.COM. ")).toBe("example.com");
-  expect(normalizeLookupDomain("https://example.com/path")).toBeNull();
-  expect(normalizeLookupDomain("example.com:443")).toBeNull();
-  expect(normalizeLookupDomain("example..com")).toBeNull();
 });

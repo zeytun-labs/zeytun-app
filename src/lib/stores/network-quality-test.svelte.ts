@@ -5,6 +5,7 @@ import {
   type NetworkQualityTestProgressEvent,
 } from "$lib/core/api";
 import { settingsStore } from "$lib/stores/settings.svelte";
+import { addSample, type SpeedSample } from "$lib/core/tools";
 import { errorMessage } from "$lib/errors";
 
 type TestState = "Idle" | "Testing" | "Completed" | "Error";
@@ -36,6 +37,10 @@ const WATCHDOG_GRACE_SECONDS = 15;
 class NetworkQualityTestStore {
   testState = $state<TestState>("Idle");
   testProgress = $state<NetworkQualityTestProgressEvent | null>(null);
+  samples = $state.raw<SpeedSample[]>([]);
+  /** What the shown test was started with. */
+  ran = $state<{ tag: string; seconds: number } | null>(null);
+  finishedAt = $state<number | null>(null);
 
   #generation = 0;
   #unlisten: UnlistenFn | null = null;
@@ -50,8 +55,10 @@ class NetworkQualityTestStore {
       (event) => {
         if (generation !== this.#generation) return;
         this.testProgress = event.payload;
+        if (!event.payload.error) this.samples = addSample(this.samples, event.payload);
 
         if (event.payload.isFinal) {
+          this.finishedAt = Date.now();
           this.testState = event.payload.error ? "Error" : "Completed";
           this.#cleanup();
         } else if (event.payload.error) {
@@ -96,6 +103,9 @@ class NetworkQualityTestStore {
     const generation = ++this.#generation;
     this.testState = "Testing";
     this.testProgress = null;
+    this.samples = [];
+    this.finishedAt = null;
+    this.ran = { tag: outboundTag, seconds: maxRuntimeSeconds };
 
     try {
       this.#setupPromise ??= this.#setupListener(generation);
@@ -118,7 +128,7 @@ class NetworkQualityTestStore {
             this.testState = "Error";
             this.testProgress = {
               ...(this.testProgress ?? EMPTY_PROGRESS),
-              error: "Network quality test timed out",
+              error: "The test took too long",
               isFinal: true,
             };
           }

@@ -43,6 +43,9 @@ fn server<'a>(config: &'a Value, tag: &str) -> &'a Value {
         .unwrap()
 }
 
+/// Every file in `migrations/`; none of them may touch what was authored.
+const MIGRATIONS: i64 = 3;
+
 #[test]
 fn legacy_defaults_become_editable_servers_without_changing_authored_routes() {
     for raw in [
@@ -318,7 +321,7 @@ fn bundled_core_accepts_follow_mode_dns_with_all_modes_fakeip_and_hostname_proxi
 }
 
 #[test]
-fn existing_database_preserves_authored_dns_without_extra_migrations() {
+fn existing_database_preserves_authored_dns_through_later_migrations() {
     let dir = std::env::temp_dir().join(format!("dns-v1-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("zeytun.db");
@@ -348,7 +351,7 @@ fn existing_database_preserves_authored_dns_without_extra_migrations() {
         conn.query_row("SELECT COUNT(*) FROM schema_migration", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
-        1
+        MIGRATIONS
     );
     drop(conn);
     std::fs::remove_dir_all(dir).unwrap();
@@ -414,7 +417,7 @@ fn initial_schema_seeds_editable_dns_and_preserves_an_explicit_local_final() {
         conn.query_row("SELECT COUNT(*) FROM schema_migration", [], |row| row
             .get::<_, i64>(0))
             .unwrap(),
-        1
+        MIGRATIONS
     );
     let persisted: (String, String) = conn.query_row(
         "SELECT final_server, detour FROM dns_config JOIN dns_server USING(profile_id) WHERE profile_id='new-profile'",

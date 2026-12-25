@@ -7,6 +7,8 @@ pub struct TrafficDelta {
     pub ts_minute: i64,
     pub domain: String,
     pub policy: String,
+    /// What the rule named: a group, or the same as `policy`. Not part of the key.
+    pub route: String,
     pub process: String,
     pub is_proxy: bool,
     pub up_bytes: i64,
@@ -43,4 +45,28 @@ pub struct TrafficAnalytics {
 pub struct TrafficSummary {
     pub direct_bytes: i64,
     pub proxy_bytes: i64,
+}
+
+/// What one app used in a period.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppUsage {
+    pub name: String,
+    pub proxy_bytes: i64,
+    pub direct_bytes: i64,
+}
+
+/// Bytes that went through the server and directly, in one hour or one day.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UsageBucket {
+    pub index: i64, // counted from the start of the requested period
+    pub proxy_bytes: i64,
+    pub direct_bytes: i64,
+}
+
+/// Full payload for `core_get_usage`: bars and top apps over the same period,
+/// so the numbers on the page always add up.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UsageReport {
+    pub buckets: Vec<UsageBucket>,
+    pub top_processes: Vec<TrafficTopEntry>,
 }

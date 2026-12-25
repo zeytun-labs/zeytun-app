@@ -1,16 +1,13 @@
 <script lang="ts">
   import AppSidebar from "$lib/components/app-sidebar.svelte";
-  import AppTopbar from "$lib/components/app-topbar.svelte";
   import { themePreference } from "$lib/theme.svelte.js";
   import { settingsStore } from "$lib/stores/settings.svelte";
-  import { ScrollArea } from "$lib/components/ui/scroll-area";
   import { Button } from "$lib/components/ui/button";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { fly } from "svelte/transition";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import {
-    coreStart,
     coreSyncConnectionAskWindow,
     crashDumpListUnseen,
     crashDumpRead,
@@ -18,6 +15,9 @@
   } from "$lib/core/api";
   import { toast } from "svelte-sonner";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import { shouldTurnOn } from "$lib/power";
+  import { powerStore } from "$lib/stores/power.svelte";
+  import { installSwitchSounds, installToastSounds } from "$lib/sounds";
   import { profileStore } from "$lib/stores/profile.svelte";
   import { logsStore } from "$lib/stores/logs.svelte";
   import { notificationStore, SCOPE_SYSTEM } from "$lib/stores/notifications.svelte";
@@ -39,29 +39,29 @@
   } from "@hugeicons/core-free-icons";
   import LogoLoader from "$lib/components/logo-loader.svelte";
 
-  import SettingsDialog from "$lib/components/settings/settings-dialog.svelte";
+  import TunPermission from "$lib/components/permission/tun-permission.svelte";
+  import ProfileDialogs from "$lib/components/profile/profile-dialogs.svelte";
   import CriticalBanner from "$lib/components/critical-banner.svelte";
   import { Toaster } from "$lib/components/ui/sonner/index.js";
   import { initFlagPolyfill } from "$lib/utils/flags";
   import { installErrorLogging } from "$lib/log";
+  import { announceWrapped } from "$lib/components/usage/reports/announce";
+  import { usageView } from "$lib/components/usage/view.svelte";
 
   initFlagPolyfill();
 
   const { children } = $props();
 
-  // The connection-ask window has its own self-contained layout — skip the
-  // dashboard shell AND the core startup sequence for it. Inspector is a
+  // The popup windows have their own self-contained layout — skip the
+  // dashboard shell AND the core startup sequence for them. Inspector is a
   // regular route inside the main window.
-  const bare = $derived(page.url.pathname.startsWith("/connection-ask"));
-  const isConnectionAsk = $derived(
-    page.url.pathname.startsWith("/connection-ask"),
-  );
+  const bare = $derived(/^\/(connection-ask|night-report)/.test(page.url.pathname));
 
   $effect(() => {
     if (typeof document === "undefined") return;
     document.documentElement.classList.toggle(
-      "connection-ask",
-      isConnectionAsk,
+      "popup",
+      bare,
     );
   });
 
@@ -69,8 +69,6 @@
   let startupError = $state<string | null>(null);
   let startupProgress = $state(0);
   let copied = $state(false);
-  let settingsOpen = $state(false);
-  let unlistenOpenInspector: UnlistenFn | null = null;
 
   async function copyStartupError() {
     if (!startupError) return;
@@ -97,11 +95,6 @@
       await profileStore.load();
       startupProgress = 65;
 
-      // Start using the active profile's saved outbound mode.
-      startupProgress = 80;
-
-      await coreStart();
-      await profileStore.refresh();
       startupProgress = 100;
 
       // Brief gentle transition to let 100% register before unmounting
@@ -109,13 +102,21 @@
 
       isAppInitializing = false;
       void checkCrashDumps();
+      // Turn on in the background: Home shows the progress, and a failure there
+      // comes with a way to fix it instead of a dead end.
+      // Without servers there is nothing to turn on, and Home says how to begin.
+      if (shouldTurnOn(settingsStore.settings) && !profileStore.hasNoServers) {
+        await powerStore.start({ quiet: true });
+      }
       // Updater needs the profile and never blocks startup.
       updaterStore.startAuto();
+      void announceWrapped();
       // GeoIP refresh is fire-and-forget (a slow CDN must never block startup).
       if (settingsStore.settings.autoUpdateGeoIp) {
         void geoipStore.autoUpdate();
       }
     } catch (err) {
+      console.error("Startup failed:", err);
       startupError = errorMessage(err);
       try {
         await settingsStore.init();
@@ -137,39 +138,32 @@
       // Mark seen immediately so the alert shows once per crash, not on every restart
       void crashDumpDismiss();
 
+      const reports = dumps.length > 1 ? `${dumps.length} reports were saved.` : "A report was saved.";
       notificationStore.pushNotification({
-        title: "Previous session crashed",
-        message:
-          dumps.length > 1
-            ? `${dumps.length} crash reports found`
-            : "1 crash report found",
-        severity: 2,
+        title: "Zeytun closed unexpectedly last time",
+        message: reports,
+        severity: 1,
         scope: SCOPE_SYSTEM,
         code: "CRASH_DUMP",
+        attrs: { path: latest },
       });
 
-      toast.error("Zeytun crashed in the previous session", {
-        description:
-          dumps.length > 1
-            ? `${dumps.length} crash reports found`
-            : "1 crash report found",
+      toast.error("Zeytun closed unexpectedly last time", {
+        description: reports,
         duration: 15000,
         action: content
           ? {
-              label: "Copy Report",
+              label: "Copy report",
               onClick: async () => {
                 try {
                   await writeText(content);
-                  toast.success("Crash report copied to clipboard");
+                  toast.success("Report copied");
                 } catch {
-                  toast.error("Failed to copy");
+                  toast.error("Couldn't copy the report");
                 }
               },
             }
           : undefined,
-        onDismiss: () => {
-          void crashDumpDismiss();
-        },
       });
     } catch (err) {
       console.error("Failed to check crash dumps:", err);
@@ -221,7 +215,6 @@
     // Start listening to Core logs and retaining them in the background
     void logsStore.init();
     void notificationStore.init();
-    document.addEventListener("open-settings", handleOpenSettings);
 
     // If bare (e.g. connection-ask), just keep listening but do NOT run core startup.
     if (bare) {
@@ -229,20 +222,42 @@
         profileStore.stopListening();
         logsStore.stopListening();
         notificationStore.stopListening();
-        document.removeEventListener("open-settings", handleOpenSettings);
       };
     }
 
-    // Tray "Open Traffic Monitor" → navigate this window to the Inspector route.
-    void listen("open-inspector", () => void goto("/inspector")).then(
-      (fn) => (unlistenOpenInspector = fn),
-    );
+    const removeSwitchSounds = installSwitchSounds();
+    const removeToastSounds = installToastSounds();
+
+    // The tray only asks. Turning on happens here, where a permission question
+    // or a problem can be shown.
+    let unlistenPower: UnlistenFn | undefined;
+    void listen("tray-power", async () => {
+      if (isAppInitializing) return;
+      const nothingToTurnOn = powerStore.phase === "off" && profileStore.hasNoServers;
+      if (!nothingToTurnOn) {
+        await powerStore.toggle();
+        if (!powerStore.askingPermission && !powerStore.error) return;
+      }
+      await getCurrentWindow().show();
+      await getCurrentWindow().setFocus();
+      void goto("/");
+    }).then((fn) => (unlistenPower = fn));
+    let unlistenOpen: UnlistenFn | undefined;
+    void listen<string>("tray-open", ({ payload }) => void goto(payload)).then((fn) => (unlistenOpen = fn));
+
+    // "See the report" in the Good morning message.
+    let unlistenNight: UnlistenFn | undefined;
+    void listen<number>("open-night-report", ({ payload }) => {
+      usageView.openReport({ kind: "night", id: payload });
+      void goto("/usage");
+    }).then((fn) => (unlistenNight = fn));
 
     let unlistenWake: UnlistenFn | undefined;
     void listen("system-wake", async () => {
       try {
         await profileStore.refresh();
         void updaterStore.check(true);
+        void announceWrapped();
       } catch (err) {
         console.error("Failed to refresh on system wake:", err);
       }
@@ -264,20 +279,23 @@
       profileStore.stopListening();
       logsStore.stopListening();
       notificationStore.stopListening();
-      unlistenOpenInspector?.();
+      removeSwitchSounds();
+      removeToastSounds();
+      unlistenPower?.();
+      unlistenOpen?.();
       unlistenWake?.();
-      document.removeEventListener("open-settings", handleOpenSettings);
+      unlistenNight?.();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   });
 
-  let settingsTab = $state("general");
+  // Find out when the core goes away on its own, and when it came up.
+  $effect(() => {
+    const status = profileStore.coreStatus;
+    if (bare || isAppInitializing) return;
+    untrack(() => void powerStore.onCoreStatus(status));
+  });
 
-  function handleOpenSettings(e?: Event) {
-    const custom = e as CustomEvent<{ tab?: string }>;
-    settingsTab = custom?.detail?.tab ?? "general";
-    settingsOpen = true;
-  }
 </script>
 
 {#if bare}
@@ -299,9 +317,9 @@
           </div>
 
           <div class="flex flex-col gap-1.5">
-            <h1 class="text-base font-semibold text-foreground">Core Startup Failed</h1>
+            <h1 class="text-base font-semibold text-foreground">Zeytun could not load</h1>
             <p class="text-muted-foreground text-xs leading-relaxed max-w-sm">
-              Zeytun could not start the core proxy engine. You can retry, adjust your configuration, or continue in offline mode.
+              Your settings or profile could not be read. Try again, or open the app without them.
             </p>
           </div>
 
@@ -314,7 +332,11 @@
                 class="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
                 onclick={copyStartupError}
               >
-                <HugeiconsIcon icon={copied ? Tick01Icon : Copy01Icon} class="size-3 text-muted-foreground" />
+                {#if copied}
+                  <HugeiconsIcon icon={Tick01Icon} class="size-3 text-muted-foreground" />
+                {:else}
+                  <HugeiconsIcon icon={Copy01Icon} class="size-3 text-muted-foreground" />
+                {/if}
                 <span>{copied ? "Copied" : "Copy"}</span>
               </Button>
             </div>
@@ -334,7 +356,10 @@
               <Button
                 variant="outline"
                 class="gap-2"
-                onclick={() => { settingsOpen = true; }}
+                onclick={() => {
+                  isAppInitializing = false;
+                  void goto("/settings");
+                }}
               >
                 <HugeiconsIcon icon={Settings02Icon} class="size-4" />
                 <span>Settings</span>
@@ -346,7 +371,7 @@
               class="w-full text-xs text-muted-foreground hover:text-foreground h-8"
               onclick={() => { isAppInitializing = false; }}
             >
-              Continue to App (Offline Mode)
+              Open anyway
             </Button>
           </div>
         </div>
@@ -378,26 +403,22 @@
         >
           <CriticalBanner />
           <div class="relative flex min-h-0 flex-1 flex-col pr-2">
-            <!-- sticky glass topbar sits over scroll so blur catches content -->
-            <div class="absolute inset-x-0 top-0 z-40">
-              <AppTopbar />
-            </div>
-            <ScrollArea class="h-0 min-h-0 flex-1">
-              <!-- keying on the pathname remounts the page on route change, so
-                   the in:fly transition plays on every sidebar switch -->
-              {#key page.url.pathname}
-                <main
-                  in:fly={{ y: 16, duration: 250 }}
-                  class="flex flex-col pl-2 pt-20 pr-4 *:min-w-0"
-                  data-tauri-drag-region
-                >
-                  {@render children()}
-                </main>
-              {/key}
-            </ScrollArea>
+            <!-- keying on the pathname remounts the page on route change, so
+                 the in:fly transition plays on every sidebar switch -->
+            {#key page.url.pathname}
+              <main
+                in:fly={{ y: 16, duration: 250 }}
+                class="min-h-0 flex-1 py-5 pr-4 pl-2"
+                data-tauri-drag-region
+              >
+                {@render children()}
+              </main>
+            {/key}
           </div>
         </div>
       </div>
+      <ProfileDialogs />
+      <TunPermission />
     </Tooltip.Provider>
 
     {#if profileStore.switching}
@@ -415,7 +436,6 @@
     {/if}
   {/if}
 
-  <SettingsDialog bind:open={settingsOpen} initialTab={settingsTab} />
   <Toaster
     position="bottom-right"
     theme={themePreference.value === "system"

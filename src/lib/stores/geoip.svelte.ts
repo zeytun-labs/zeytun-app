@@ -1,73 +1,86 @@
 import { toast } from "svelte-sonner";
-import { coreUpdateGeoipDb, coreAutoUpdateGeoipDb } from "$lib/core/api";
+import { appDetails, coreAutoUpdateGeoipDb, type GeoipAutoUpdate } from "$lib/core/api";
 import { errorMessage } from "$lib/errors";
+import { monthText } from "$lib/about";
 import { notificationStore, SCOPE_SYSTEM } from "$lib/stores/notifications.svelte";
 
 /**
- * GeoIP database download state.
+ * The country database: which one is in use, and getting a newer one.
  *
- * Lives outside the component tree for the same reason the updater does: the
- * settings dialog unmounts each section on tab change, so component-local state
- * lost the spinner mid-download and let a second click start a concurrent
- * download over the first.
+ * Lives outside the component tree so a download keeps its spinner when the
+ * page changes, and a second click cannot start another one over it.
  */
 class GeoipStore {
   updating = $state(false);
+  /** `YYYY-MM` of the database in use. */
+  month = $state<string | null>(null);
 
-  async update() {
-    if (this.updating) return;
+  async loadMonth() {
+    try {
+      this.month = (await appDetails()).country_month;
+    } catch (err) {
+      console.error("Failed to read the country database month", err);
+    }
+  }
+
+  /** Asked for by the user, so every outcome gets an answer. */
+  async check() {
+    const result = await this.#run().catch((err) => {
+      toast.error("Couldn't update the country database", { description: errorMessage(err) });
+      console.error("geoip update failed", err);
+      return null;
+    });
+    if (!result) return;
+    if (result.kind === "updated") this.#sayUpdated(result);
+    else if (result.kind === "current") toast.success("You have the latest country database");
+    else {
+      toast.error("Couldn't update the country database", {
+        description:
+          result.kind === "update_failed" ? result.reason : "Zeytun couldn't reach the download server.",
+      });
+    }
+  }
+
+  /**
+   * On launch. Silent by design: a server that does not answer, or nothing
+   * newer, must never show up as a failure.
+   */
+  async autoUpdate() {
+    const result = await this.#run().catch((err) => {
+      console.error("geoip auto-update failed", err);
+      return null;
+    });
+    if (result?.kind !== "updated") return;
+    notificationStore.pushNotification({
+      title: `Country database updated to ${monthText(result.month)}`,
+      message: result.degraded_to_direct ? "Downloaded directly" : undefined,
+      severity: 0,
+      scope: SCOPE_SYSTEM,
+      code: "GEOIP_UPDATED",
+    });
+    this.#sayUpdated(result);
+  }
+
+  async #run(): Promise<GeoipAutoUpdate | null> {
+    if (this.updating) return null;
     this.updating = true;
     try {
-      const result = await coreUpdateGeoipDb();
-      toast.success(`GeoIP database updated (${result.month})`, {
-        description: result.degraded_to_direct
-          ? "The selected route failed; downloaded directly instead."
-          : undefined,
-      });
-    } catch (err) {
-      toast.error("Failed to update GeoIP database", {
-        description: errorMessage(err),
-      });
-      console.error("geoip update failed", err);
+      const result = await coreAutoUpdateGeoipDb();
+      if (result.kind === "updated" || result.kind === "current") {
+        this.month = result.month ?? this.month;
+      }
+      return result;
     } finally {
       this.updating = false;
     }
   }
 
-  /**
-   * Background refresh on launch: HEAD-probe the newest published month and pull
-   * it only when newer than what's installed. Silent by design — a per-launch CDN
-   * hiccup or an already-current database must never surface as a failure toast.
-   * Guards on `updating` so it never races a manual download started the same
-   * second.
-   */
-  async autoUpdate() {
-    if (this.updating) return;
-    this.updating = true;
-    try {
-      const result = await coreAutoUpdateGeoipDb();
-      if (result.kind === "updated") {
-        notificationStore.pushNotification({
-          title: `GeoIP database updated (${result.month})`,
-          message: result.degraded_to_direct
-            ? "Downloaded via direct connection"
-            : undefined,
-          severity: 0,
-          scope: SCOPE_SYSTEM,
-          code: "GEOIP_UPDATED",
-        });
-        toast.success(`GeoIP database updated (${result.month})`, {
-          description: result.degraded_to_direct
-            ? "The selected route failed; downloaded directly instead."
-            : undefined,
-        });
-      }
-      // current / probe_failed / update_failed: stay quiet.
-    } catch (err) {
-      console.error("geoip auto-update failed", err);
-    } finally {
-      this.updating = false;
-    }
+  #sayUpdated(result: Extract<GeoipAutoUpdate, { kind: "updated" }>) {
+    toast.success(`Country database updated to ${monthText(result.month)}`, {
+      description: result.degraded_to_direct
+        ? "Zeytun's own route didn't work, so it was downloaded directly."
+        : undefined,
+    });
   }
 }
 

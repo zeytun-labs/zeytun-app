@@ -12,9 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-/// The HTTP endpoint every reachability probe (direct + proxy) targets. Plain
-/// HTTP on purpose: we want to measure transport latency, not a TLS handshake.
-const PROBE_URL: &str = "http://google.com/";
+/// The name looked up to time the DNS server.
 const PROBE_HOST: &str = "google.com";
 
 /// What the frontend receives: the raw numbers the card renders plus the
@@ -70,12 +68,12 @@ pub fn run(
     let dns_ms = dns_query_time(&dns_server, PROBE_HOST, cfg.ipv4_address.as_deref());
 
     // --- Direct Policy: direct HTTP GET, bypassing any proxy -------------
-    let direct = http_probe_direct(cfg.ipv4_address.as_deref());
+    let direct = http_probe_direct(internet_test_url, cfg.ipv4_address.as_deref());
     let direct_ms = direct.as_ref().map(|d| d.total_ms);
 
     // --- Proxy: HTTP GET routed through the local mixed inbound ----------
     let proxy = if proxy_available {
-        http_probe_proxy(proxy_port)
+        http_probe_proxy(proxy_test_url, proxy_port)
     } else {
         None
     };
@@ -378,146 +376,157 @@ fn build_dns_query(hostname: &str) -> Vec<u8> {
 // HTTP probes (direct + proxy)
 // ---------------------------------------------------------------------------
 
-/// Direct HTTP request to `PROBE_URL`, no proxy. Measures the total time.
+/// Direct HTTP request, no proxy. Measures the total time.
 /// Uses `curl` to explicitly bind to the physical interface and ignore system proxies.
-fn http_probe_direct(local_ip: Option<&str>) -> Option<HttpProbe> {
-    use std::process::Command;
-
-    let mut cmd = Command::new("curl");
-
-    let dev_null = if cfg!(target_os = "windows") {
-        "NUL"
-    } else {
-        "/dev/null"
-    };
-
-    // -I: HEAD request
-    // -s: silent
-    // --noproxy "*": explicitly ignore macOS system proxies
-    // -w "%{time_total}": print total time in seconds
-    // -o: discard headers output
-    cmd.args([
-        "-I",
-        "-s",
-        "--noproxy",
-        "*",
-        "-4",
-        "-w",
-        "%{time_total}",
-        "-o",
-        dev_null,
-    ]);
-
-    // Enforce 10s timeout overall, 5s connect timeout
-    cmd.args(["--max-time", "10", "--connect-timeout", "5"]);
-
+fn http_probe_direct(url: &str, local_ip: Option<&str>) -> Option<HttpProbe> {
+    let mut args = vec!["-4"];
     // Bind to the physical interface IP to bypass TUN routing
     if let Some(ip) = local_ip {
-        cmd.args(["--interface", ip]);
+        args.extend(["--interface", ip]);
     }
-
-    cmd.arg(PROBE_URL);
-
-    let out = match cmd.output() {
-        Ok(output) => output,
-        Err(e) => {
-            println!("Direct test failed to execute curl: {:?}", e);
-            return None;
-        }
-    };
-
-    if !out.status.success() {
-        let error_msg = String::from_utf8_lossy(&out.stderr);
-        println!(
-            "Direct test curl failed with status {}. Error: {}",
-            out.status,
-            error_msg.trim()
-        );
-        return None;
-    }
-
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let seconds: f64 = match stdout.trim().parse() {
-        Ok(s) => s,
-        Err(e) => {
-            println!("Failed to parse curl time output '{}': {:?}", stdout, e);
-            return None;
-        }
-    };
-
-    let total_ms = (seconds * 1000.0).round() as u64;
-
-    Some(HttpProbe { total_ms, ok: true })
+    http_probe(url, &args)
 }
 
-/// HTTP request to `PROBE_URL` tunneled through the local HTTP proxy (the mixed
-/// inbound zeytun-core exposes). Measures the total time.
-fn http_probe_proxy(proxy_port: u16) -> Option<HttpProbe> {
-    use std::process::Command;
-    let mut cmd = Command::new("curl");
-    let proxy_str = format!("http://127.0.0.1:{}", proxy_port);
+/// HTTP request tunneled through the local HTTP proxy (the mixed inbound
+/// zeytun-core exposes). Measures the total time.
+fn http_probe_proxy(url: &str, proxy_port: u16) -> Option<HttpProbe> {
+    // -L: follow redirects (vital for google 301)
+    http_probe(
+        url,
+        &["-L", "-x", &format!("http://127.0.0.1:{proxy_port}")],
+    )
+}
 
+fn http_probe(url: &str, extra: &[&str]) -> Option<HttpProbe> {
+    use std::process::Command;
+
+    let url = match probe_url(url) {
+        Ok(url) => url,
+        Err(e) => {
+            crate::clog!("[diagnostics] cannot probe: {e}");
+            return None;
+        }
+    };
     let dev_null = if cfg!(target_os = "windows") {
         "NUL"
     } else {
         "/dev/null"
     };
 
-    // -I: HEAD request
-    // -s: silent stdout (stderr stays open)
-    // -L: follow redirects (vital for google 301)
-    // -x: explicitly route through our proxy port
+    let mut cmd = Command::new("curl");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    // -q: ignore the user's .curlrc (must come first)
+    // -I: HEAD request, -s: silent, -g: take the address as it is
     // -w "%{time_total}": print total time in seconds
     // -o: discard headers output
     cmd.args([
+        "-q",
         "-I",
         "-s",
-        "-L",
-        "--noproxy",
-        "*",
-        "-x",
-        &proxy_str,
+        "-g",
         "-w",
         "%{time_total}",
         "-o",
         dev_null,
-        PROBE_URL,
     ]);
-
-    // Enforce timeouts so it doesn't hang forever
+    // Enforce 10s timeout overall, 5s connect timeout
     cmd.args(["--max-time", "10", "--connect-timeout", "5"]);
+    // The list names hosts that skip every proxy, `-x` too: all of them for a
+    // direct probe, none for a proxied one, whatever the environment says.
+    let skips_proxy = if extra.contains(&"-x") { "" } else { "*" };
+    cmd.args(["--noproxy", skips_proxy]);
+    cmd.args(extra);
+    cmd.args(["--url", &url]);
 
     let out = match cmd.output() {
         Ok(output) => output,
         Err(e) => {
-            println!("Proxy test failed to execute curl: {:?}", e);
+            crate::clog!("[diagnostics] failed to run curl: {e}");
             return None;
         }
     };
-
     if !out.status.success() {
-        let error_msg = String::from_utf8_lossy(&out.stderr);
-        println!(
-            "Proxy test curl failed with status {}. Error: {}",
-            out.status,
-            error_msg.trim()
-        );
+        crate::clog!("[diagnostics] no answer: curl ended with {}", out.status);
         return None;
     }
 
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let seconds: f64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
+    Some(HttpProbe {
+        total_ms: (seconds * 1000.0).round() as u64,
+        ok: true,
+    })
+}
 
-    let seconds: f64 = match stdout.trim().parse() {
-        Ok(s) => s,
-        Err(e) => {
-            println!("Failed to parse curl time output '{}': {:?}", stdout, e);
-            return None;
-        }
+/// A saved test address as a web address. People also type bare names.
+fn probe_url(address: &str) -> Result<String, String> {
+    let address = address.trim();
+    let full = if address.contains("://") {
+        address.to_string()
+    } else {
+        format!("http://{address}")
     };
+    let url = url::Url::parse(&full).map_err(|e| format!("not a web address: {e}"))?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err("not a web address".into());
+    }
+    Ok(url.to_string())
+}
 
-    let total_ms = (seconds * 1000.0).round() as u64;
+/// Time one test address from Settings. `None` means nothing answered.
+pub fn test_web_address(address: &str, proxy_port: Option<u16>) -> Result<Option<u64>, String> {
+    probe_url(address)?;
+    let probe = match proxy_port {
+        Some(port) => http_probe_proxy(address, port),
+        None => http_probe_direct(address, read_net_config().ipv4_address.as_deref()),
+    };
+    Ok(probe.map(|p| p.total_ms))
+}
 
-    Some(HttpProbe { total_ms, ok: true })
+/// Time a STUN server with one binding request. `None` means nothing answered.
+pub fn test_stun_address(address: &str) -> Result<Option<u64>, String> {
+    let Some(server) = address
+        .trim()
+        .to_socket_addrs()
+        .map_err(|e| format!("not a server address: {e}"))?
+        .find(|a| a.is_ipv4())
+    else {
+        return Ok(None);
+    };
+    Ok(stun_round_trip(server))
+}
+
+fn stun_round_trip(server: std::net::SocketAddr) -> Option<u64> {
+    const ATTEMPTS: u32 = 3;
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect(server).ok()?;
+    socket.set_read_timeout(Some(Duration::from_secs(1))).ok()?;
+
+    // Binding request, no attributes, magic cookie, then a transaction id.
+    let mut request = [0u8; 20];
+    request[1] = 0x01;
+    request[4..8].copy_from_slice(&[0x21, 0x12, 0xA4, 0x42]);
+    // UDP loses packets, so one silence is not an answer yet.
+    for _ in 0..ATTEMPTS {
+        request[8..].copy_from_slice(&uuid::Uuid::new_v4().as_bytes()[..12]);
+        let start = Instant::now();
+        if socket.send(&request).is_err() {
+            continue;
+        }
+        let mut reply = [0u8; 512];
+        let Ok(len) = socket.recv(&mut reply) else {
+            continue;
+        };
+        let answered = len >= 20 && reply[..2] == [0x01, 0x01] && reply[4..20] == request[4..20];
+        if answered {
+            return Some((start.elapsed().as_millis() as u64).max(1));
+        }
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -623,4 +632,42 @@ fn build_report(
     // out.push_str("[Test completed]\n");
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bare_name_becomes_a_web_address_and_nothing_else_gets_through() {
+        assert_eq!(probe_url("google.com").unwrap(), "http://google.com/");
+        assert_eq!(
+            probe_url(" https://example.com/a?b=1 ").unwrap(),
+            "https://example.com/a?b=1"
+        );
+        for bad in ["", "file:///etc/passwd", "ftp://example.com", "http://"] {
+            assert!(probe_url(bad).is_err(), "{bad} should be refused");
+        }
+    }
+
+    #[test]
+    fn a_stun_server_counts_only_when_it_answers_this_request() {
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let answering = std::thread::spawn(move || {
+            let mut buf = [0u8; 64];
+            // Someone else's answer first, then the right one.
+            for real in [false, true] {
+                let (_, from) = server.recv_from(&mut buf).unwrap();
+                let mut reply = buf[..20].to_vec();
+                reply[..2].copy_from_slice(&[0x01, 0x01]);
+                if !real {
+                    reply[19] ^= 0xFF;
+                }
+                server.send_to(&reply, from).unwrap();
+            }
+        });
+        assert!(stun_round_trip(address).is_some());
+        answering.join().unwrap();
+    }
 }

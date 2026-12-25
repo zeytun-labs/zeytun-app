@@ -48,26 +48,29 @@ pub fn fetch_external_ip(proxy_port: Option<u16>) -> Result<String, crate::error
         .map_err(|e| crate::error::CommandError::Internal(e.to_string()))
 }
 
-/// Resolve an IP string to an [`IpInfo`] with a flag emoji, using the GeoLite2
-/// country database located at `geolite_db_path`.
-pub fn ip_info(ip: String, geolite_db_path: &Path) -> Result<IpInfo, crate::error::CommandError> {
+/// The country an address belongs to, as an ISO code, from the database at
+/// `geolite_db_path`. Nothing is sent anywhere.
+pub fn country_code(
+    ip: &str,
+    geolite_db_path: &Path,
+) -> Result<Option<String>, crate::error::CommandError> {
     let ip_addr = ip
         .parse::<std::net::IpAddr>()
         .map_err(|e: std::net::AddrParseError| e.to_string())?;
-
     let reader = maxminddb::Reader::open_readfile(geolite_db_path)
         .map_err(|e| format!("Failed to open DB at {:?}: {}", geolite_db_path, e))?;
-
-    let mut emoji = String::from("🌐"); // fallback
-    let lookup_result = reader
+    let found = reader
         .lookup(ip_addr)
         .map_err(|e| format!("Lookup error: {}", e))?;
-    if let Ok(Some(country_info)) = lookup_result.decode::<maxminddb::geoip2::Country>() {
-        let country = country_info.country;
-        if let Some(iso) = country.iso_code {
-            emoji = iso_to_emoji(iso);
-        }
-    }
+    let country = found.decode::<maxminddb::geoip2::Country>().ok().flatten();
+    Ok(country.and_then(|c| c.country.iso_code.map(str::to_string)))
+}
 
+/// Resolve an IP string to an [`IpInfo`] with a flag emoji.
+pub fn ip_info(ip: String, geolite_db_path: &Path) -> Result<IpInfo, crate::error::CommandError> {
+    let emoji = match country_code(&ip, geolite_db_path)? {
+        Some(iso) => iso_to_emoji(&iso),
+        None => String::from("🌐"),
+    };
     Ok(IpInfo { ip, emoji })
 }

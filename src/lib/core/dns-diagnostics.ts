@@ -1,12 +1,5 @@
 import type { DnsLookupResult, DnsRecord } from "./api";
 
-export function normalizeLookupDomain(value: string): string | null {
-  const domain = value.trim().toLowerCase().replace(/\.$/, "");
-  return domain.length > 0 && domain.length <= 253 && domain.split(".").every(
-    (label) => label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label),
-  ) ? domain : null;
-}
-
 /** Classify returned addresses rather than guessing from the saved FakeIP setting. */
 export function isFakeIp(ip: string): boolean {
   const parts = ip.split(".");

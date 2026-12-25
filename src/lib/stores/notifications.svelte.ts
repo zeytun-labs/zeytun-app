@@ -1,4 +1,5 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { noticeOf, worthShowing } from "$lib/core/notices";
 import { toast } from "svelte-sonner";
 
 export type CoreNotification = {
@@ -23,20 +24,9 @@ export const SCOPE_CONNECTION_ASK = 5;
 export const SCOPE_SUBSCRIPTION = 6;
 export const SCOPE_APP = 7;
 
-export const SCOPE_LABELS: Record<number, string> = {
-  [SCOPE_SERVICE]: "Core",
-  [SCOPE_CLASH_MODE]: "Mode",
-  [SCOPE_RULESET]: "Ruleset",
-  [SCOPE_SYSTEM]: "System",
-  [SCOPE_CONNECTION_ASK]: "Connection",
-  [SCOPE_SUBSCRIPTION]: "Subscription",
-  [SCOPE_APP]: "App",
-};
-
 const MAX = 100;
 const TOAST_COOLDOWN_MS = 60_000;
 const STORAGE_KEY = "zeytun-notifications";
-const MUTE_KEY = "zeytun-notification-mutes";
 const RULESET_STATUS_KEY = "zeytun-ruleset-status";
 
 type RulesetLive = {
@@ -51,8 +41,6 @@ type PersistShape = {
 
 class NotificationStore {
   items = $state<CoreNotification[]>([]);
-  /** Muted scopes: no toast + no unread bump (still stored, filterable in UI). */
-  mutedScopes = $state<number[]>([]);
   /**
    * Live ruleset download state — independent of notification history.
    * Clear() must not wipe this or badges flip to Pending.
@@ -64,34 +52,19 @@ class NotificationStore {
 
   get unreadCount() {
     return this.items.filter(
-      (i) => !i.read && !this.isMuted(i.scope) && i.severity >= 1,
+      (i) => !i.read && i.severity >= 1 && worthShowing(i),
     ).length;
   }
 
   /** CRITICAL not dismissed — sticky banner. */
   get stickyCritical(): CoreNotification[] {
     return this.items.filter(
-      (i) => i.severity >= 3 && !i.dismissed && !this.isMuted(i.scope),
+      (i) => i.severity >= 3 && !i.dismissed,
     );
   }
 
   get visibleItems(): CoreNotification[] {
-    return this.items.filter(
-      (i) => !this.isMuted(i.scope),
-    );
-  }
-
-  isMuted(scope: number): boolean {
-    return this.mutedScopes.includes(scope);
-  }
-
-  toggleMute(scope: number) {
-    if (this.isMuted(scope)) {
-      this.mutedScopes = this.mutedScopes.filter((s) => s !== scope);
-    } else {
-      this.mutedScopes = [...this.mutedScopes, scope];
-    }
-    this.#saveMutes();
+    return this.items.filter(worthShowing);
   }
 
   /** Live map only — never derived from clearable history. */
@@ -174,13 +147,13 @@ class NotificationStore {
       profile_id?: string;
       source_id?: string;
       status?: string;
-      summary?: { errors?: string[] };
+      summary?: { errors?: string[]; proxies_added?: number; proxies_removed?: number };
     }>("subscription-updated", (event) => {
       const res = event.payload;
       if (res?.status === "failed" || (res?.summary?.errors && res.summary.errors.length > 0)) {
-        const errMsg = res.summary?.errors?.join("; ") || "Subscription update failed";
+        const errMsg = res.summary?.errors?.join("; ") ?? "";
         this.pushNotification({
-          title: "Subscription update failed",
+          title: "A subscription could not be updated",
           message: errMsg,
           severity: 2,
           scope: SCOPE_SUBSCRIPTION,
@@ -188,6 +161,18 @@ class NotificationStore {
           attrs: {
             source_id: res.source_id || "",
             profile_id: res.profile_id || "",
+          },
+        });
+      } else if (res?.summary?.proxies_added || res?.summary?.proxies_removed) {
+        this.pushNotification({
+          title: "A subscription was updated",
+          scope: SCOPE_SUBSCRIPTION,
+          code: "SUBSCRIPTION_UPDATED",
+          attrs: {
+            source_id: res.source_id || "",
+            profile_id: res.profile_id || "",
+            added: String(res.summary.proxies_added ?? 0),
+            removed: String(res.summary.proxies_removed ?? 0),
           },
         });
       }
@@ -212,11 +197,6 @@ class NotificationStore {
         if (Array.isArray(parsed.items)) {
           this.items = parsed.items.slice(0, MAX);
         }
-      }
-      const mutes = localStorage.getItem(MUTE_KEY);
-      if (mutes) {
-        const arr = JSON.parse(mutes) as number[];
-        if (Array.isArray(arr)) this.mutedScopes = arr;
       }
       const liveRaw = localStorage.getItem(RULESET_STATUS_KEY);
       if (liveRaw) {
@@ -260,15 +240,6 @@ class NotificationStore {
       localStorage.setItem(RULESET_STATUS_KEY, JSON.stringify(durable));
     } catch {
       // quota
-    }
-  }
-
-  #saveMutes() {
-    if (typeof localStorage === "undefined") return;
-    try {
-      localStorage.setItem(MUTE_KEY, JSON.stringify(this.mutedScopes));
-    } catch {
-      // ignore
     }
   }
 
@@ -327,9 +298,8 @@ class NotificationStore {
   }
 
   #maybeToast(item: CoreNotification) {
-    // Severity policy: INFO silent; WARN no toast; ERROR toast; CRITICAL sticky+toast
-    if (this.isMuted(item.scope)) return;
-    if (item.severity < 2) return;
+    // Critical ones have the banner at the top, which goes away once it is solved.
+    if (item.severity !== 2) return;
     if (item.code === "SERVICE_STARTED" || item.code === "SERVICE_IDLE") return;
 
     const key = `${item.code}|${item.attrs?.tag ?? item.attrs?.status ?? ""}`;
@@ -338,31 +308,8 @@ class NotificationStore {
     if (now - last < TOAST_COOLDOWN_MS) return;
     this.#toastAt.set(key, now);
 
-    if (item.severity >= 3) {
-      toast.error(item.title || item.code, {
-        description: item.message || "Requires attention",
-        duration: 10_000,
-      });
-    } else {
-      toast.error(item.title || item.code, {
-        description: item.message || undefined,
-      });
-    }
-  }
-
-  latestServiceStatus(): string | null {
-    for (const n of this.items) {
-      if (n.scope === SCOPE_SERVICE && n.attrs?.status) return n.attrs.status;
-    }
-    return null;
-  }
-
-  latestClashMode(): string | null {
-    for (const n of this.items) {
-      if (n.scope === SCOPE_CLASH_MODE && (n.attrs?.mode || n.message))
-        return n.attrs?.mode || n.message;
-    }
-    return null;
+    const { title, text } = noticeOf(item, { subscription: () => undefined, set: () => undefined });
+    toast.error(title, { description: text || undefined });
   }
 
   markAllRead() {
@@ -397,13 +344,7 @@ class NotificationStore {
   }
 
   clear() {
-    // Keep undismissed critical until user dismisses.
     // rulesetLive untouched — badge state is not notification history.
-    this.items = this.items.filter((i) => i.severity >= 3 && !i.dismissed);
-    this.#persist();
-  }
-
-  clearAll() {
     this.items = [];
     this.#persist();
   }

@@ -1,6 +1,7 @@
 import { enable, isEnabled, disable } from '@tauri-apps/plugin-autostart';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { coreSetHideOnClose } from '$lib/core/api';
+import { coreSetHideOnClose, nightReportSet } from '$lib/core/api';
+import type { OpenAs } from '$lib/power';
 
 export const SETTINGS_STORAGE_KEY = "zeytun-settings";
 
@@ -12,6 +13,9 @@ export const SETTINGS_VERSION = 2;
 
 export interface Settings {
   launchAtLogin: boolean;
+  openAs: OpenAs;
+  /** Whether Zeytun was on the last time someone chose. */
+  wasOn: boolean;
   autoUpdateGeoIp: boolean;
   receivePrereleaseUpdates: boolean;
   internetTestUrl: string;
@@ -19,26 +23,40 @@ export interface Settings {
   networkConfigUrl: string;
   stunServer: string;
   logLevel: string;
-  enableFakeIp: boolean;
-  connectionAskEnabled: boolean;
   hideOnClose: boolean;
+  soundsEnabled: boolean;
+  nightReport: boolean;
+  /** Hours without using the computer that count as away. */
+  nightAwayHours: number;
+  nightSkipQuiet: boolean;
+  wrappedMonthly: boolean;
+  wrappedYearly: boolean;
+  hideSitesWhenSharing: boolean;
   settingsVersion: number;
 }
 
 export const defaultSettings: Settings = {
   launchAtLogin: false,
+  openAs: "last",
+  // Before there was a choice, Zeytun always turned on when it opened.
+  wasOn: true,
   autoUpdateGeoIp: true,
   // Every Zeytun release is currently a beta; with this off, the updater would
   // offer nothing at all.
   receivePrereleaseUpdates: true,
-  internetTestUrl: "google.com",
+  internetTestUrl: "http://google.com/",
   proxyTestUrl: "http://cp.cloudflare.com/",
   networkConfigUrl: "https://mensura.cdn-apple.com/api/v1/gm/config",
   stunServer: "stun.voipgate.com:3478",
   logLevel: "info",
-  enableFakeIp: false,
-  connectionAskEnabled: false,
   hideOnClose: true,
+  soundsEnabled: true,
+  nightReport: true,
+  nightAwayHours: 3,
+  nightSkipQuiet: true,
+  wrappedMonthly: true,
+  wrappedYearly: true,
+  hideSitesWhenSharing: true,
   settingsVersion: SETTINGS_VERSION,
 };
 
@@ -53,6 +71,10 @@ export function migrateSettings(stored: Partial<Settings>): Settings {
   if (version < 2) {
     // v1 stored the old `false` default for everyone who saved any setting.
     settings.receivePrereleaseUpdates = true;
+  }
+  // The old way of writing the default address.
+  if (settings.internetTestUrl === "google.com") {
+    settings.internetTestUrl = defaultSettings.internetTestUrl;
   }
   settings.settingsVersion = SETTINGS_VERSION;
   return settings;
@@ -95,11 +117,18 @@ class SettingsStore {
 
       // Sync hide on close to rust backend
       await coreSetHideOnClose(this.settings.hideOnClose);
+      await this.syncNightReport();
     } catch (e) {
       console.error("Failed to load settings:", e);
     }
 
     this.ready = true;
+  }
+
+  /** The backend watches for nights, so it needs to know what was chosen. */
+  syncNightReport() {
+    const { nightReport, nightAwayHours, nightSkipQuiet } = this.settings;
+    return nightReportSet(nightReport, nightAwayHours, nightSkipQuiet);
   }
 
   save() {

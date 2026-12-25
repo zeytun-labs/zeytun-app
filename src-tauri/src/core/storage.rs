@@ -10,10 +10,11 @@ use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 
 use crate::core::dto::{
-    DnsConfig, DnsHostEntry, DnsRule, DnsServer, LocalProxyConfig, ProfileMeta, Proxy, ProxyPolicy,
-    Rule, RuleSet, SubUserinfo, SubscriptionDeletePreview, SubscriptionSettings,
-    SubscriptionSource, SyncSummary, TempRule, TrafficAnalytics, TrafficDelta, TrafficPoint,
-    TrafficSummary, TrafficTopEntry, ZeytunCore, DEFAULT_PROFILE_ID,
+    AppUsage, DnsConfig, DnsHostEntry, DnsRule, DnsServer, LocalProxyConfig, ProfileCounts,
+    ProfileMeta, Proxy, ProxyPolicy, Rule, RuleSet, SubUserinfo, SubscriptionDeletePreview,
+    SubscriptionSettings, SubscriptionSource, SyncSummary, TempRule, TrafficAnalytics,
+    TrafficDelta, TrafficPoint, TrafficSummary, TrafficTopEntry, UsageBucket, UsageReport,
+    ZeytunCore, DEFAULT_PROFILE_ID,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -74,11 +75,23 @@ struct Migration {
     sql: &'static str,
 }
 
-const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "init",
-    sql: include_str!("../../migrations/0001_init.sql"),
-}];
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "init",
+        sql: include_str!("../../migrations/0001_init.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "traffic_route",
+        sql: include_str!("../../migrations/0002_traffic_route.sql"),
+    },
+    Migration {
+        version: 3,
+        name: "night_report",
+        sql: include_str!("../../migrations/0003_night_report.sql"),
+    },
+];
 
 pub trait Storage {
     fn path(&self) -> &Path;
@@ -644,6 +657,30 @@ impl Db {
         profile_id: &str,
     ) -> Result<Vec<SubscriptionSource>, StorageError> {
         self.with_conn(|conn| Self::read_subscriptions(conn, profile_id))
+    }
+
+    /// Counts for every profile, without loading any of them.
+    pub fn profile_counts(&self) -> Result<Vec<ProfileCounts>, StorageError> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id,
+                        (SELECT COUNT(*) FROM proxy x WHERE x.profile_id = profile.id AND x.protocol <> 'chain'),
+                        (SELECT COUNT(*) FROM subscription_source s WHERE s.profile_id = profile.id),
+                        (SELECT COUNT(*) FROM route_rule r WHERE r.profile_id = profile.id AND r.kind <> 'FINAL')
+                 FROM profile",
+            )?;
+            let rows = stmt
+                .query_map(params![], |row| {
+                    Ok(ProfileCounts {
+                        id: row.get(0)?,
+                        servers: row.get(1)?,
+                        subscriptions: row.get(2)?,
+                        rules: row.get(3)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
     }
 
     pub fn config_revision(&self, profile_id: &str) -> Result<u64, StorageError> {
@@ -1268,7 +1305,6 @@ impl Db {
                     enabled,
                     // Session rules are volatile app state — never persisted.
                     session: false,
-                    ask_group_key: None,
                 })
             })
             .collect::<Result<Vec<_>, StorageError>>()?;
@@ -1673,8 +1709,8 @@ impl Db {
             {
                 let mut stmt = tx.prepare(
                     "INSERT INTO traffic_analytics
-                       (ts_minute, domain, policy, process, is_proxy, up_bytes, down_bytes)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                       (ts_minute, domain, policy, process, is_proxy, up_bytes, down_bytes, route)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                      ON CONFLICT(ts_minute, domain, policy, process, is_proxy)
                      DO UPDATE SET up_bytes = up_bytes + excluded.up_bytes,
                                    down_bytes = down_bytes + excluded.down_bytes",
@@ -1688,6 +1724,7 @@ impl Db {
                         d.is_proxy as i64,
                         d.up_bytes,
                         d.down_bytes,
+                        d.route,
                     ])?;
                 }
             }
@@ -1737,6 +1774,96 @@ impl Db {
                 top_policies,
                 top_processes,
             })
+        })
+    }
+
+    /// Usage since `since_ts`, grouped into `bucket_secs` buckets counted from
+    /// it. The caller picks the start, so "today" follows the user's clock and
+    /// not UTC. Empty buckets are left out.
+    pub fn query_usage(
+        &self,
+        since_ts: i64,
+        bucket_secs: i64,
+    ) -> Result<UsageReport, StorageError> {
+        let bucket_secs = bucket_secs.max(60);
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT (ts_minute - ?1) / ?2 AS bucket,
+                        SUM(CASE WHEN is_proxy = 1 THEN up_bytes + down_bytes ELSE 0 END),
+                        SUM(CASE WHEN is_proxy = 1 THEN 0 ELSE up_bytes + down_bytes END)
+                 FROM traffic_analytics
+                 WHERE ts_minute >= ?1
+                 GROUP BY bucket
+                 ORDER BY bucket ASC",
+            )?;
+            let buckets = stmt
+                .query_map(params![since_ts, bucket_secs], |row| {
+                    Ok(UsageBucket {
+                        index: row.get(0)?,
+                        proxy_bytes: row.get(1)?,
+                        direct_bytes: row.get(2)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(UsageReport {
+                buckets,
+                top_processes: query_top(conn, "process", since_ts, "")?,
+            })
+        })
+    }
+
+    /// Every app that used the network since `since_ts`, the biggest first.
+    pub fn query_app_usage(&self, since_ts: i64) -> Result<Vec<AppUsage>, StorageError> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT process,
+                        SUM(CASE WHEN is_proxy = 1 THEN up_bytes + down_bytes ELSE 0 END),
+                        SUM(CASE WHEN is_proxy = 1 THEN 0 ELSE up_bytes + down_bytes END)
+                 FROM traffic_analytics
+                 WHERE ts_minute >= ?1
+                 GROUP BY process
+                 ORDER BY SUM(up_bytes + down_bytes) DESC, process ASC
+                 LIMIT 500",
+            )?;
+            let apps = stmt
+                .query_map(params![since_ts], |row| {
+                    Ok(AppUsage {
+                        name: row.get(0)?,
+                        proxy_bytes: row.get(1)?,
+                        direct_bytes: row.get(2)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(apps)
+        })
+    }
+
+    /// The addresses one app used most. A few more than shown, because the same
+    /// address can be stored once per port.
+    pub fn query_app_sites(
+        &self,
+        app: &str,
+        since_ts: i64,
+    ) -> Result<Vec<TrafficTopEntry>, StorageError> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT domain, SUM(up_bytes), SUM(down_bytes)
+                 FROM traffic_analytics
+                 WHERE ts_minute >= ?1 AND process = ?2
+                 GROUP BY domain
+                 ORDER BY SUM(up_bytes + down_bytes) DESC, domain ASC
+                 LIMIT 30",
+            )?;
+            let sites = stmt
+                .query_map(params![since_ts, app], |row| {
+                    Ok(TrafficTopEntry {
+                        name: row.get(0)?,
+                        up: row.get(1)?,
+                        down: row.get(2)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(sites)
         })
     }
 
@@ -2172,6 +2299,65 @@ mod tests {
             comment: None,
             enabled,
         }
+    }
+
+    #[test]
+    fn usage_groups_by_bucket_and_ignores_earlier_traffic() {
+        let test_dir =
+            std::env::temp_dir().join(format!("zeytun-usage-storage-{}", uuid::Uuid::new_v4()));
+        let db = Db::new(test_dir.join("zeytun.db"));
+        let since = 1_800_000_000;
+        let delta = |ts_minute, process: &str, is_proxy, bytes| TrafficDelta {
+            ts_minute,
+            domain: "example.test".into(),
+            policy: "Main".into(),
+            route: "Main".into(),
+            process: process.into(),
+            is_proxy,
+            up_bytes: bytes,
+            down_bytes: bytes,
+        };
+        db.record_traffic_batch(&[
+            delta(since - 60, "Old", true, 1000),
+            delta(since, "Browser", true, 10),
+            delta(since + 3540, "Browser", false, 5),
+            delta(since + 3600, "Chat", true, 7),
+        ])
+        .expect("record traffic");
+
+        let usage = db.query_usage(since, 3600).expect("query usage");
+        let buckets: Vec<_> = usage
+            .buckets
+            .iter()
+            .map(|b| (b.index, b.proxy_bytes, b.direct_bytes))
+            .collect();
+        assert_eq!(buckets, vec![(0, 20, 10), (1, 14, 0)]);
+        let apps: Vec<_> = usage
+            .top_processes
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect();
+        assert_eq!(apps, vec!["Browser", "Chat"]);
+
+        let all: Vec<_> = db
+            .query_app_usage(since)
+            .expect("query apps")
+            .into_iter()
+            .map(|a| (a.name, a.proxy_bytes, a.direct_bytes))
+            .collect();
+        assert_eq!(
+            all,
+            vec![("Browser".into(), 20, 10), ("Chat".to_string(), 14, 0)]
+        );
+        let sites = db.query_app_sites("Browser", since).expect("query sites");
+        assert_eq!(sites.len(), 1);
+        assert_eq!((sites[0].up, sites[0].down), (15, 15));
+        assert!(db
+            .query_app_sites("Old", since)
+            .expect("query sites")
+            .is_empty());
+        drop(db);
+        std::fs::remove_dir_all(test_dir).expect("clean up");
     }
 
     #[test]

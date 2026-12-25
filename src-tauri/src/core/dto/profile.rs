@@ -228,6 +228,15 @@ pub struct SyncResult {
     pub profile_title: Option<String>,
 }
 
+/// How much is in a profile, for the profile list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProfileCounts {
+    pub id: String,
+    pub servers: u32,
+    pub subscriptions: u32,
+    pub rules: u32,
+}
+
 /// Registry entry describing a profile. The routing bundle itself is a
 /// `ZeytunCore` loaded on demand by id.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -433,11 +442,6 @@ pub struct TempRule {
     /// dies on core reload / profile switch. Never persisted, never baked.
     #[serde(default)]
     pub session: bool,
-    /// For session rules created by connection-ask: the group key used in the
-    /// core's ask session cache. When this rule is deleted or edited, the key
-    /// is sent to `POST /connection-ask/forget` so the cache is invalidated.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ask_group_key: Option<String>,
 }
 
 impl TempRule {

@@ -91,7 +91,7 @@ not share a port across users.
 - **The Clash API** still uses CORS `*` and a fixed secret. With a root core
   that deserves its own fix (a per-session secret and a restricted origin).
 - **Uninstall** is the "Remove" button on the Zeytun Helper card in the
-  Control Center. It boots the daemon out and deletes `<root>` and the plist,
+  settings. It boots the daemon out and deletes `<root>` and the plist,
   again behind one admin prompt.
 
 ## History

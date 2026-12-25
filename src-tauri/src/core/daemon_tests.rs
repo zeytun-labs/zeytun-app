@@ -132,6 +132,7 @@ fn row(id: &str, up: i64, down: i64) -> ConnectionRow {
         executable_name: "Browser".into(),
         host: "example.test".into(),
         policy: "proxy".into(),
+        route: "main".into(),
         is_proxy: true,
         uplink_rate: 10,
         downlink_rate: 20,
@@ -191,6 +192,7 @@ fn key() -> AnalyticsKey {
         ts_minute: get_current_epoch() / 60 * 60,
         domain: "example.test".into(),
         policy: "proxy".into(),
+        route: "main".into(),
         process: "Browser".into(),
         is_proxy: true,
     }
@@ -250,4 +252,14 @@ fn split_reset_snapshot_replay_preserves_totals_and_retires_stale_rows() {
     let replayed = build_process_stats(&mut traffic).remove(0);
     assert_eq!(replayed.active_connections, 1);
     assert_eq!((replayed.total_upload, replayed.total_download), (125, 250));
+}
+
+#[test]
+fn only_the_way_out_decides_if_a_connection_is_proxied() {
+    let chain = |tags: &[&str]| -> Vec<String> { tags.iter().map(|t| t.to_string()).collect() };
+    assert!(is_proxied("n1", "vless", &chain(&["n1", "main"])));
+    assert!(!is_proxied("direct", "direct", &chain(&["direct", "main"])));
+    assert!(!is_proxied("block", "block", &chain(&["block"])));
+    assert!(is_proxied("n1", "vless", &[]));
+    assert!(!is_proxied("", "", &[]));
 }

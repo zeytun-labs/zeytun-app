@@ -320,21 +320,19 @@ fn legacy_adapters_use_source_storage_not_profile_columns() {
 }
 
 #[test]
-fn migration_history_records_only_the_consolidated_initial_schema() {
+fn migration_history_records_each_migration_once() {
     let path = fixture();
+    // Opening it again must not run any of them twice.
+    drop(Db::new(path.clone()));
     let conn = Connection::open(path).unwrap();
-    let count: i64 = conn
-        .query_row("SELECT count(*) FROM schema_migration", [], |r| r.get(0))
+    let names: Vec<String> = conn
+        .prepare("SELECT name FROM schema_migration ORDER BY version")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
         .unwrap();
-    assert_eq!(count, 1);
-    let name: String = conn
-        .query_row(
-            "SELECT name FROM schema_migration WHERE version=1",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(name, "init");
+    assert_eq!(names, ["init", "traffic_route", "night_report"]);
 }
 
 #[test]

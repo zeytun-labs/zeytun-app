@@ -3,7 +3,6 @@ import { defaults } from "sveltekit-superforms";
 import { zod4, zod4Client } from "sveltekit-superforms/adapters";
 import { profileFormSchema } from "./profile-schema";
 import { proxyFormSchema } from "./proxy-schema";
-import { ruleFormSchema } from "./rule-schema";
 
 // Exercise the upstream adapter through the same narrowed Vite entry as the UI.
 test("profile validation retains transforms in full and client adapters", async () => {
@@ -15,18 +14,11 @@ test("profile validation retains transforms in full and client adapters", async 
   }
 });
 
-test("rule validation still reports required outbound errors", async () => {
-  const result = await zod4(ruleFormSchema).validate({
-    kind: "DOMAIN-SUFFIX",
-    value: "example.com",
-    outbound: "",
-  });
+test("validation still reports which field is wrong", async () => {
+  const result = await zod4(profileFormSchema).validate({ name: "", icon: null });
   expect(result.success).toBe(false);
   if (!result.success) {
-    expect(result.issues).toContainEqual({
-      path: ["outbound"],
-      message: "Outbound is required",
-    });
+    expect(result.issues).toContainEqual(expect.objectContaining({ path: ["name"] }));
   }
 });
 

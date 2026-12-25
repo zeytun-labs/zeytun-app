@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { emit } from "@tauri-apps/api/event";
 import type {
   ClashProxiesResponse,
   ClashDelayResult,
@@ -83,13 +82,73 @@ export function coreGetTrafficAnalytics(
   );
 }
 
+/** Usage since `sinceTs` (epoch seconds) in buckets of `bucketSecs`. */
+export function coreGetUsage(sinceTs: number, bucketSecs: number) {
+  return invoke<import("./types").UsageReport>("core_get_usage", {
+    sinceTs,
+    bucketSecs,
+  });
+}
+
+/** Everything the Usage page shows about one period, in one read. */
+export function coreGetUsageDetail(
+  span: import("./types").UsageSpan,
+  before: import("./types").UsageSpan | null = null,
+  filter: import("./types").UsageFilter | null = null,
+) {
+  return invoke<import("./types").UsageDetail>("core_get_usage_detail", { span, before, filter });
+}
+
+/** Bytes of each period. */
+export function coreGetUsageTotals(spans: import("./types").UsageSpan[]) {
+  return invoke<number[]>("core_get_usage_totals", { spans });
+}
+
+export function nightReportSet(enabled: boolean, awayHours: number, skipQuiet: boolean) {
+  return invoke<void>("night_report_set", { enabled, awayHours, skipQuiet });
+}
+/** The newest first. */
+export function nightReportList() {
+  return invoke<import("./types").NightRow[]>("night_report_list");
+}
+/** One night; without an id, the one the message window is about. */
+export function nightReportGet(id: number | null = null) {
+  return invoke<import("./types").NightDetail | null>("night_report_get", { id });
+}
+/** The message window has something to show. */
+export function nightReportPresent() {
+  return invoke<void>("night_report_present");
+}
+export function nightReportClose(open: boolean) {
+  return invoke<void>("night_report_close", { open });
+}
+
+/** `png` is base64. */
+export function shareCopyImage(png: string) {
+  return invoke<void>("share_copy_image", { png });
+}
+/** Saves into Downloads and returns the path. */
+export function shareSaveImage(name: string, png: string) {
+  return invoke<string>("share_save_image", { name, png });
+}
+
 export function coreGetTrafficSummary(period: "today" | "month") {
   return invoke<import("./types").TrafficSummary>("core_get_traffic_summary", {
     period,
   });
 }
 
-/** Toggle the daemon's inspector push feed (set by the Inspector route on
+/** What every app used since `sinceTs` (epoch seconds), the biggest first. */
+export function coreGetAppUsage(sinceTs: number) {
+  return invoke<import("./types").AppUsage[]>("core_get_app_usage", { sinceTs });
+}
+
+/** The addresses one app used most since `sinceTs`. */
+export function coreGetAppSites(app: string, sinceTs: number) {
+  return invoke<import("./types").TrafficTopEntry[]>("core_get_app_sites", { app, sinceTs });
+}
+
+/** Toggle the daemon's inspector push feed (set by the Connections tab on
  *  mount/destroy — events only flow while the page is open). */
 export function coreInspectorSetActive(active: boolean) {
   return invoke<void>("core_inspector_set_active", { active });
@@ -107,6 +166,10 @@ export function coreInspectorClear() {
 
 export function coreProfileList() {
   return invoke<ProfileMeta[]>("core_profile_list");
+}
+
+export function coreProfileCounts() {
+  return invoke<import("./types").ProfileCounts[]>("core_profile_counts");
 }
 
 export function coreProfileCreate(input: CreateProfileInput) {
@@ -138,8 +201,9 @@ export function coreProfileMarkSummaryRead(profileId: string) {
   });
 }
 
-export function coreProfileExport(profileId: string, mode: ExportMode) {
-  return invoke<string>("core_profile_export", {
+/** Saves the profile into Downloads and returns the path. */
+export function coreProfileExportFile(profileId: string, mode: ExportMode) {
+  return invoke<string>("core_profile_export_file", {
     profile_id: profileId,
     mode,
   });
@@ -282,6 +346,11 @@ export function appRequestElevation(): Promise<void> {
   return invoke<void>("app_request_elevation");
 }
 
+/** Whether turning TUN on now makes the system ask for a password or permission. */
+export function tunNeedsPermission(): Promise<boolean> {
+  return invoke<boolean>("tun_needs_permission");
+}
+
 /** macOS: whether the privileged helper that runs the root core is installed. */
 export function helperInstalled(): Promise<boolean> {
   return invoke<boolean>("helper_installed");
@@ -368,16 +437,23 @@ export function coreNetworkPolicySet(traffic: TrafficKind, policy: NetworkPolicy
   return invoke<void>("core_network_policy_set", { traffic, policy });
 }
 
-/** Result of a GeoIP database download. */
-export interface GeoipUpdate {
-  /** `YYYY-MM` of the published file that was installed. */
-  month: string;
-  /** True when the configured route failed and the direct one was used. */
-  degraded_to_direct: boolean;
+export interface AppDetails {
+  core_version: string | null;
+  /** `YYYY-MM` of the country database in use. */
+  country_month: string | null;
+  system: string;
 }
 
-export function coreUpdateGeoipDb() {
-  return invoke<GeoipUpdate>("core_update_geoip_db");
+export function appDetails() {
+  return invoke<AppDetails>("app_details");
+}
+
+/** `direct` skips servers and rules; `any` goes through Zeytun when it is on. */
+export type TestAddressKind = "direct" | "any" | "stun";
+
+/** Milliseconds until the address answered, or null when it did not. */
+export function testAddress(kind: TestAddressKind, address: string) {
+  return invoke<number | null>("test_address", { kind, address });
 }
 
 /**
@@ -394,24 +470,36 @@ export function coreAutoUpdateGeoipDb() {
   return invoke<GeoipAutoUpdate>("core_auto_update_geoip_db");
 }
 
-export async function coreDecideConnectionAsk(input: {
-  id: string;
-  outbound: string;
-  reject: boolean;
-  remember: boolean;
-  process_path?: string | null;
-  process_bundle?: string | null;
-  dest_host?: string | null;
-  group_by?: string | null;
-}) {
-  await invoke<void>("core_decide_connection_ask", input);
-  // Each webview owns a separate profile store. Notify every window after
-  // permanent or session rules change so an open rules page refreshes too.
-  if (!input.reject && input.process_path) {
-    await emit("profile-updated").catch((error) => {
-      console.error("Connection Ask profile notification failed", error);
-    });
-  }
+/** How long an answer to a new connection counts. */
+export type AskKeep = "always" | "hour" | "day" | "restart";
+
+export type AskAnswer = {
+  /** Keys from `askingApps`. */
+  apps: string[];
+  /** Only this website, instead of everything the app does. */
+  site: string | null;
+  /** A group or server tag, "direct" or "block". */
+  to: string;
+  keep: AskKeep;
+};
+
+/** Saves the answer as rules and lets what was waiting go on. */
+export function connectionAskAnswer(answer: AskAnswer) {
+  return invoke<void>("connection_ask_answer", { answer });
+}
+
+export function connectionAskUndo() {
+  return invoke<void>("connection_ask_undo");
+}
+
+/** Make the popup window as tall as what it shows. */
+export function connectionAskFit(height: number) {
+  return invoke<void>("connection_ask_fit", { height });
+}
+
+/** ISO country code of an address, from the offline database. */
+export function ipCountry(ip: string) {
+  return invoke<string | null>("ip_country", { ip });
 }
 
 /** Create (hidden) or destroy the connection-ask popup to match the setting.
@@ -429,18 +517,32 @@ export type PendingAsk = {
   process_bundle: string | null;
   dest_host: string;
   dest_port: string;
-  group_by: string;
+  /** Only known when the app connected to an address itself. */
+  dest_ip: string | null;
   group_key: string | null;
   timeout_ms: number;
   expires_at_ms: number;
 };
 
-/** Current Connection Ask queue, oldest first. */
-export function connectionAskQueue() {
-  return invoke<PendingAsk[]>("connection_ask_queue");
+export type AskState = {
+  /** Oldest first. */
+  asks: PendingAsk[];
+  /** The last answer, for a few seconds. */
+  answered: {
+    apps: { name: string; path: string }[];
+    site: string | null;
+    to: string;
+    keep: AskKeep;
+    can_undo: boolean;
+  } | null;
+};
+
+/** What the popup shows right now. */
+export function connectionAskState() {
+  return invoke<AskState>("connection_ask_queue");
 }
 
-/** Emitted by Rust with the whole queue after every change. */
+/** Emitted by Rust with the whole `AskState` after every change. */
 export const CONNECTION_ASK_QUEUE_EVENT = "connection-ask-queue";
 
 export function coreUpdateRulesets(ruleSets: import("./types").RuleSet[]) {

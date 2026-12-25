@@ -30,10 +30,9 @@ export function formatLatency(ms: number | null | undefined): string {
 
 export function getLatencyColor(ms: number | null | undefined): string {
   if (ms === undefined) return "text-muted-foreground";
-  if (ms === null || ms === 0) return "text-red-400";
-  if (ms < 200) return "text-lime-500";
-  if (ms < 350) return "text-yellow-500";
-  return "text-orange-500";
+  if (ms === null || ms === 0) return "text-destructive";
+  if (ms < 200) return "text-chart-1";
+  return "text-warning";
 }
 
 export function formatBytes(bytes: number, decimals = 1) {

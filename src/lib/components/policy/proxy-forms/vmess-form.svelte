@@ -44,7 +44,7 @@
     <Form.Field {form} class="flex-1" name="protocolFields.security">
       <Form.Control>
         {#snippet children({ props })}
-          <Form.Label>Security</Form.Label>
+          <Form.Label>Encryption</Form.Label>
           <Select.Root
             type="single"
             bind:value={$formData.protocolFields.security}

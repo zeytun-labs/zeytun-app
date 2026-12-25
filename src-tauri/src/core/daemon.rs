@@ -78,6 +78,8 @@ struct ConnectionRow {
     host: String,
     /// Outbound tag the connection was routed through (analytics `policy` dim).
     policy: String,
+    /// What the rule named: a group, or the same as `policy`.
+    route: String,
     /// Whether traffic left through a proxy (vs direct/block).
     is_proxy: bool,
     uplink_rate: i64,
@@ -94,6 +96,7 @@ struct AnalyticsKey {
     ts_minute: i64,
     domain: String,
     policy: String,
+    route: String,
     process: String,
     is_proxy: bool,
 }
@@ -339,6 +342,7 @@ where
             ts_minute: k.ts_minute,
             domain: k.domain.clone(),
             policy: k.policy.clone(),
+            route: k.route.clone(),
             process: k.process.clone(),
             is_proxy: k.is_proxy,
             up_bytes: *up,
@@ -842,6 +846,14 @@ async fn handle_connections(
                         } else {
                             conn.outbound.clone()
                         };
+                        // The core lists the way backwards: the server first,
+                        // what the rule named last.
+                        let route = conn
+                            .chain_list
+                            .last()
+                            .filter(|tag| !tag.is_empty())
+                            .unwrap_or(&policy)
+                            .clone();
 
                         // Inspector record (clones owned strings once; remaining
                         // fields move into the ConnectionRow below).
@@ -857,6 +869,7 @@ async fn handle_connections(
                                             ConnStatus::Active
                                         },
                                         policy: policy.clone(),
+                                        route: route.clone(),
                                         is_proxy,
                                         process_name: process_name.clone(),
                                         process_path: process_path.clone(),
@@ -885,6 +898,7 @@ async fn handle_connections(
                             executable_name,
                             host,
                             policy,
+                            route,
                             is_proxy,
                             uplink_rate: 0,
                             downlink_rate: 0,
@@ -907,6 +921,7 @@ async fn handle_connections(
                                 ts_minute: get_current_epoch() / 60 * 60,
                                 domain: row.host.clone(),
                                 policy: row.policy.clone(),
+                                route: row.route.clone(),
                                 process: row.process_name.clone(),
                                 is_proxy: row.is_proxy,
                             };
@@ -1016,14 +1031,14 @@ fn get_current_day() -> u64 {
 }
 
 /// A connection counts as proxied unless it went out a direct/block outbound.
+/// Only the way out matters: a group that is set to Direct is direct.
 fn is_proxied(outbound: &str, outbound_type: &str, chain_list: &[String]) -> bool {
     let is_bypass = |s: &str| s == "direct" || s == "block";
 
-    if !chain_list.is_empty() {
-        return chain_list.iter().any(|node| !is_bypass(node));
-    }
+    // The core lists the way backwards, so the way out comes first.
+    let last = chain_list.first().map_or(outbound, String::as_str);
 
-    !(outbound_type == "direct" || outbound.is_empty() || is_bypass(outbound))
+    !(outbound_type == "direct" || last.is_empty() || is_bypass(last))
 }
 
 fn extract_process_name(path: &str) -> String {

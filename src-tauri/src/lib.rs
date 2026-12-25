@@ -1,9 +1,12 @@
+pub mod about;
 #[cfg(feature = "ci-smoke")]
 pub mod ci_smoke;
 pub mod connection_ask;
 pub mod crash_dump;
 pub mod error;
+pub mod night_window;
 pub mod proxy_watchdog;
+pub mod share_image;
 
 pub mod adapters;
 pub mod core;
@@ -21,10 +24,10 @@ use tokio::sync::Mutex;
 
 use crate::core::dto::{
     CorePreflightReport, CoreRuntimeStatus, CreatePolicyInput, CreateProfileInput,
-    CreateProxyInput, DeleteSubscriptionInput, DnsHostEntry, OutboundMode, ProfileMeta, Proxy,
-    ProxyPolicy, Rule, SelectPolicyMemberInput, SubscriptionDeletePreview, SubscriptionSettings,
-    SubscriptionSource, SyncSummary, UpdatePolicyInput, UpdateProfileInput, UpdateProxyInput,
-    ZeytunCore,
+    CreateProxyInput, DeleteSubscriptionInput, DnsHostEntry, OutboundMode, ProfileCounts,
+    ProfileMeta, Proxy, ProxyPolicy, Rule, SelectPolicyMemberInput, SubscriptionDeletePreview,
+    SubscriptionSettings, SubscriptionSource, SyncSummary, UpdatePolicyInput, UpdateProfileInput,
+    UpdateProxyInput, ZeytunCore,
 };
 use crate::core::events::EventBus;
 use crate::core::manager::CoreManager;
@@ -144,7 +147,8 @@ impl InspectorState {
                 .values()
                 .map(|r| ConnDto::from_record(r, now))
                 .collect();
-            v.sort_unstable_by_key(|a| std::cmp::Reverse(a.created_at));
+            // Rows opened in the same second must not swap places every push.
+            v.sort_unstable_by(|a, b| (b.created_at, &a.id).cmp(&(a.created_at, &b.id)));
             v
         };
 
@@ -457,6 +461,19 @@ fn app_is_elevated() -> Result<bool, crate::error::CommandError> {
     Ok(crate::adapters::zeytun_core_process::is_elevated())
 }
 
+/// Whether turning TUN on now makes the system ask for a password or permission.
+#[tauri::command]
+async fn tun_needs_permission(
+    state: tauri::State<'_, AppState>,
+) -> Result<bool, crate::error::CommandError> {
+    with_core_blocking(&state, |core| {
+        Ok(crate::adapters::zeytun_core_process::tun_needs_permission(
+            &core.core_binary_path(),
+        ))
+    })
+    .await
+}
+
 #[tauri::command]
 fn app_request_elevation(app: tauri::AppHandle) -> Result<(), crate::error::CommandError> {
     crate::adapters::zeytun_core_process::relaunch_as_admin()
@@ -492,6 +509,158 @@ async fn core_get_traffic_analytics(
 }
 
 #[tauri::command]
+async fn core_get_usage(
+    since_ts: i64,
+    bucket_secs: i64,
+    state: tauri::State<'_, AppState>,
+) -> Result<crate::core::dto::UsageReport, crate::error::CommandError> {
+    with_core_blocking(&state, move |core| core.usage(since_ts, bucket_secs)).await
+}
+
+#[tauri::command]
+async fn core_get_usage_detail(
+    span: crate::core::usage_detail::UsageSpan,
+    before: Option<crate::core::usage_detail::UsageSpan>,
+    filter: Option<crate::core::usage_detail::UsageFilter>,
+    state: tauri::State<'_, AppState>,
+) -> Result<crate::core::usage_detail::UsageDetail, crate::error::CommandError> {
+    with_history(&state, move |path| {
+        crate::core::usage_detail::read_usage(path, span, before, &filter.unwrap_or_default())
+    })
+    .await
+}
+
+/// Read the usage history off the async threads, without holding the core.
+async fn with_history<T, F>(
+    state: &tauri::State<'_, AppState>,
+    f: F,
+) -> Result<T, crate::error::CommandError>
+where
+    F: FnOnce(&std::path::Path) -> Result<T, crate::core::storage::StorageError> + Send + 'static,
+    T: Send + 'static,
+{
+    let path = with_core_blocking(state, |core| Ok(core.db_path())).await?;
+    tauri::async_runtime::spawn_blocking(move || f(&path))
+        .await
+        .map_err(|e| crate::error::CommandError::Internal(format!("task failed: {e}")))?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+async fn core_get_usage_totals(
+    spans: Vec<crate::core::usage_detail::UsageSpan>,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<i64>, crate::error::CommandError> {
+    with_history(&state, move |path| {
+        crate::core::usage_detail::read_totals(path, &spans)
+    })
+    .await
+}
+
+#[tauri::command]
+fn night_report_set(
+    enabled: bool,
+    away_hours: u32,
+    skip_quiet: bool,
+    state: tauri::State<'_, crate::core::night_report::NightState>,
+) {
+    *state
+        .settings
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+        crate::core::night_report::NightSettings {
+            enabled,
+            away_secs: i64::from(away_hours.clamp(1, 24)) * 3600,
+            skip_quiet,
+        };
+}
+
+#[tauri::command]
+async fn night_report_list(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<crate::core::night_report::NightRow>, crate::error::CommandError> {
+    with_history(&state, crate::core::night_report::list).await
+}
+
+/// One night, or the one the message is about.
+#[tauri::command]
+async fn night_report_get(
+    id: Option<i64>,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<crate::core::night_report::NightDetail>, crate::error::CommandError> {
+    let Some(id) = id.or_else(|| night_window::shown(&app)) else {
+        return Ok(None);
+    };
+    with_history(&state, move |path| {
+        crate::core::night_report::detail(path, id)
+    })
+    .await
+}
+
+#[tauri::command]
+fn night_report_present(app: tauri::AppHandle) {
+    night_window::present(&app);
+}
+
+#[tauri::command]
+async fn night_report_close(app: tauri::AppHandle, open: bool) {
+    night_window::close(&app, open);
+}
+
+/// `png` is base64.
+#[tauri::command]
+async fn share_copy_image(
+    app: tauri::AppHandle,
+    png: String,
+) -> Result<(), crate::error::CommandError> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        let image = share_image::pixels(&share_image::decode(&png)?)?;
+        app.clipboard()
+            .write_image(&image)
+            .map_err(|e| crate::error::CommandError::Internal(e.to_string()))
+    })
+    .await
+    .map_err(|e| crate::error::CommandError::Internal(format!("task failed: {e}")))?
+}
+
+/// Saves into Downloads and returns where.
+#[tauri::command]
+async fn share_save_image(
+    app: tauri::AppHandle,
+    name: String,
+    png: String,
+) -> Result<std::path::PathBuf, crate::error::CommandError> {
+    let folder = app
+        .path()
+        .download_dir()
+        .map_err(|e| crate::error::CommandError::Internal(e.to_string()))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        share_image::save(&folder, &name, "png", &share_image::decode(&png)?)
+    })
+    .await
+    .map_err(|e| crate::error::CommandError::Internal(format!("task failed: {e}")))?
+}
+
+#[tauri::command]
+async fn core_get_app_usage(
+    since_ts: i64,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<crate::core::dto::AppUsage>, crate::error::CommandError> {
+    with_core_blocking(&state, move |core| core.app_usage(since_ts)).await
+}
+
+#[tauri::command]
+async fn core_get_app_sites(
+    app: String,
+    since_ts: i64,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<crate::core::dto::TrafficTopEntry>, crate::error::CommandError> {
+    with_core_blocking(&state, move |core| core.app_sites(&app, since_ts)).await
+}
+
+#[tauri::command]
 async fn core_get_traffic_summary(
     period: String,
     state: tauri::State<'_, AppState>,
@@ -522,12 +691,12 @@ fn core_sync_connection_ask_window(
     connection_ask::set_enabled(&app, enabled)
 }
 
-/// Pending asks, oldest first. The popup pulls this on every mount, so a
+/// What the popup shows. The popup pulls this on every mount, so a
 /// reloaded page shows the same requests again.
 #[tauri::command]
 fn connection_ask_queue(
     queue: tauri::State<'_, connection_ask::AskQueue>,
-) -> Vec<connection_ask::PendingAsk> {
+) -> connection_ask::AskState {
     queue.snapshot()
 }
 
@@ -558,6 +727,13 @@ async fn core_profile_list(
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<ProfileMeta>, crate::error::CommandError> {
     with_core_blocking(&state, |core| core.profile_list()).await
+}
+
+#[tauri::command]
+async fn core_profile_counts(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<ProfileCounts>, crate::error::CommandError> {
+    with_core_blocking(&state, |core| core.profile_counts()).await
 }
 
 #[tauri::command]
@@ -663,6 +839,32 @@ async fn core_profile_export(
     state: tauri::State<'_, AppState>,
 ) -> Result<String, crate::error::CommandError> {
     with_core_blocking(&state, move |core| core.profile_export(&profile_id, mode)).await
+}
+
+/// Saves a profile into Downloads and returns where it went.
+#[tauri::command(rename_all = "snake_case")]
+async fn core_profile_export_file(
+    profile_id: String,
+    mode: crate::core::profile_document::ExportMode,
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<String, crate::error::CommandError> {
+    let folder = app
+        .path()
+        .download_dir()
+        .map_err(|e| crate::error::CommandError::Internal(e.to_string()))?;
+    with_core_blocking(&state, move |core| {
+        let name = core
+            .profile_list()?
+            .into_iter()
+            .find(|p| p.id == profile_id)
+            .map(|p| p.name)
+            .unwrap_or_default();
+        let raw = core.profile_export(&profile_id, mode)?;
+        share_image::save(&folder, &name, "zeytun.json", raw.as_bytes())
+            .map(|path| path.to_string_lossy().into_owned())
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1156,45 +1358,85 @@ async fn core_network_policy_set(
     .await
 }
 
-// The arguments are the IPC payload; the frontend sends them by name.
-#[allow(clippy::too_many_arguments)]
+/// Answer everything `apps` are waiting for (only `site`, when given) and
+/// remember it as rules.
 #[tauri::command(rename_all = "snake_case")]
-async fn core_decide_connection_ask(
-    id: String,
-    outbound: String,
-    reject: bool,
-    remember: bool,
-    process_path: Option<String>,
-    process_bundle: Option<String>,
-    dest_host: Option<String>,
-    group_by: Option<String>,
+async fn connection_ask_answer(
+    answer: connection_ask::Answer,
     app: tauri::AppHandle,
+    queue: tauri::State<'_, connection_ask::AskQueue>,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), crate::error::CommandError> {
-    let decided_id = id.clone();
-    let result = with_core_blocking(&state, move |core| {
-        core.decide_connection_ask(
-            id,
-            outbound,
-            reject,
-            remember,
-            process_path,
-            process_bundle,
-            dest_host,
-            group_by,
-        )
-    })
-    .await;
-    // Decided, or it can never be (the core restarted and forgot the id, or
-    // isn't running): either way it's off the queue.
-    let stale = matches!(&result, Err(e) if {
-        let message = format!("{e:?}").to_lowercase();
-        message.contains("not found") || message.contains("unavailable")
-    });
-    if result.is_ok() || stale {
-        connection_ask::resolve(&app, &decided_id);
+    let asks = queue.matching(&answer);
+    if asks.is_empty() {
+        // Its time ran out while the user was deciding.
+        connection_ask::sync(&app);
+        return Ok(());
     }
-    result
+    let matches = answer.matches(&asks);
+    let (to, keep) = (answer.to.clone(), answer.keep);
+    // The rule first: if it can't be saved, nothing was answered yet.
+    let added = with_core_blocking(&state, move |core| {
+        core.add_answer_rules(matches, &to, keep)
+    })
+    .await?;
+    let _ = tauri::Emitter::emit(&app, "profile-updated", ());
+    // Read again, for what asked while the rule was being written.
+    let asks = queue.matching(&answer);
+    let held: Vec<_> = asks.iter().map(connection_ask::PendingAsk::held).collect();
+    let to = answer.to.clone();
+    let released = with_core_blocking(&state, move |core| core.release_held(&held, &to)).await;
+    if released.is_ok() {
+        queue.answered(&answer, &asks, added);
+        connection_ask::sync(&app);
+        connection_ask::forget_answer_later(&app);
+    }
+    released
+}
+
+/// Take back the last answer while its message is still on screen.
+#[tauri::command]
+async fn connection_ask_undo(
+    app: tauri::AppHandle,
+    queue: tauri::State<'_, connection_ask::AskQueue>,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), crate::error::CommandError> {
+    let Some((number, added)) = queue.answer_shown() else {
+        return Ok(());
+    };
+    // The message stays when this fails, to try again.
+    with_core_blocking(&state, move |core| core.remove_answer_rules(&added)).await?;
+    queue.drop_answer(number);
+    connection_ask::sync(&app);
+    let _ = tauri::Emitter::emit(&app, "profile-updated", ());
+    Ok(())
+}
+
+/// Make the popup as tall as what it shows.
+#[tauri::command]
+fn connection_ask_fit(app: tauri::AppHandle, height: f64) {
+    connection_ask::fit(&app, height);
+}
+
+/// Which country an address is in, from the offline database.
+#[tauri::command]
+async fn ip_country(
+    app: tauri::AppHandle,
+    ip: String,
+) -> Result<Option<String>, crate::error::CommandError> {
+    let path = geoip_db_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || crate::adapters::ip_info::country_code(&ip, &path))
+        .await
+        .map_err(|e| crate::error::CommandError::Internal(e.to_string()))?
+}
+
+fn geoip_db_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, crate::error::CommandError> {
+    let internal = |e: tauri::Error| crate::error::CommandError::Internal(e.to_string());
+    let resources = app.path().resource_dir().map_err(internal)?;
+    let data = app.path().app_data_dir().map_err(internal)?;
+    Ok(crate::adapters::geoip_update::resolve_db_path(
+        &data, &resources,
+    ))
 }
 
 #[tauri::command]
@@ -1886,42 +2128,65 @@ async fn core_get_external_ip_info(
         .map_err(|e| crate::error::CommandError::Internal(e.to_string()))??
     };
 
-    let resource_dir = app
-        .path()
-        .resource_dir()
-        .map_err(|e| crate::error::CommandError::Internal(e.to_string()))?;
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| crate::error::CommandError::Internal(e.to_string()))?;
-    let resource_path =
-        crate::adapters::geoip_update::resolve_db_path(&app_data_dir, &resource_dir);
-
-    crate::adapters::ip_info::ip_info(ip, &resource_path)
+    crate::adapters::ip_info::ip_info(ip, &geoip_db_path(&app)?)
 }
 
-/// Download the latest GeoIP country database, honouring the `geoip` route.
-#[tauri::command(rename_all = "snake_case")]
-async fn core_update_geoip_db(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-) -> Result<crate::adapters::geoip_update::GeoipUpdate, crate::error::CommandError> {
-    let proxy = {
-        let core = state.core.lock().await;
-        core.proxy_for_traffic(crate::core::network_policy::TRAFFIC_GEOIP)?
-    };
-    let dest = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| crate::error::CommandError::Internal(e.to_string()))?
-        .join(crate::core::constants::GEOIP_DB_FILENAME);
+/// What About shows, and what goes into "Copy details".
+#[derive(serde::Serialize)]
+struct AppDetails {
+    core_version: Option<String>,
+    /// `YYYY-MM` of the country database in use.
+    country_month: Option<String>,
+    system: String,
+}
 
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::adapters::geoip_update::update_country_db(&dest, proxy.as_deref())
-            .map_err(crate::error::CommandError::Internal)
+#[tauri::command]
+async fn app_details(app: tauri::AppHandle) -> Result<AppDetails, crate::error::CommandError> {
+    let db = geoip_db_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || AppDetails {
+        core_version: crate::about::core_version(),
+        country_month: crate::adapters::geoip_update::installed_month(&db),
+        system: crate::about::system(),
+    })
+    .await
+    .map_err(|e| crate::error::CommandError::Internal(e.to_string()))
+}
+
+/// Which test address in Settings is being tried.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum TestAddress {
+    /// Without a server, whatever the rules say.
+    Direct,
+    /// The way Zeytun itself would reach it: through the core when it is on.
+    Any,
+    Stun,
+}
+
+/// Milliseconds until the address answered, or nothing when it did not.
+#[tauri::command]
+async fn test_address(
+    kind: TestAddress,
+    address: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<u64>, crate::error::CommandError> {
+    let proxy_port = {
+        let core = state.core.lock().await;
+        core.is_running().then(|| {
+            core.profile_get()
+                .local_proxy
+                .mixed_port
+                .unwrap_or(crate::core::constants::DEFAULT_MIXED_PORT)
+        })
+    };
+    tauri::async_runtime::spawn_blocking(move || match kind {
+        TestAddress::Direct => crate::adapters::diagnostics::test_web_address(&address, None),
+        TestAddress::Any => crate::adapters::diagnostics::test_web_address(&address, proxy_port),
+        TestAddress::Stun => crate::adapters::diagnostics::test_stun_address(&address),
     })
     .await
     .map_err(|e| crate::error::CommandError::Internal(e.to_string()))?
+    .map_err(crate::error::CommandError::InvalidInput)
 }
 
 /// Background GeoIP refresh: HEAD-probe the newest published month and download
@@ -2057,6 +2322,9 @@ pub fn run() {
             let core_manager = CoreManager::new(app_data_dir, resource_dir, event_bus)
                 .map_err(|err| io_error(format!("failed to initialize core manager: {}", err)))?;
 
+            app.manage(crate::core::night_report::NightState::default());
+            crate::core::night_report::start(app.handle().clone(), core_manager.db_path());
+
             let core_arc = Arc::new(Mutex::new(core_manager));
             let refresh_workers = Arc::new(crate::core::subscription_refresh::RefreshWorkers::new(
                 core_arc.clone(),
@@ -2137,14 +2405,28 @@ pub fn run() {
             core_status,
             core_event_list,
             app_is_elevated,
+            tun_needs_permission,
             app_request_elevation,
             core_get_traffic_analytics,
+            core_get_usage,
+            core_get_usage_detail,
+            core_get_usage_totals,
+            night_report_set,
+            night_report_list,
+            night_report_get,
+            night_report_present,
+            night_report_close,
+            share_copy_image,
+            share_save_image,
+            core_get_app_usage,
+            core_get_app_sites,
             core_get_traffic_summary,
             set_hide_on_close,
             core_inspector_set_active,
             core_inspector_snapshot,
             core_inspector_clear,
             core_profile_list,
+            core_profile_counts,
             core_profile_create,
             core_profile_update,
             core_profile_delete,
@@ -2152,6 +2434,7 @@ pub fn run() {
             core_profile_refresh,
             core_profile_mark_summary_read,
             core_profile_export,
+            core_profile_export_file,
             core_profile_import_preview,
             core_profile_import_confirm,
             core_subscription_list,
@@ -2200,12 +2483,16 @@ pub fn run() {
             core_set_connection_ask,
             core_network_policy_get,
             core_network_policy_set,
-            core_update_geoip_db,
+            app_details,
+            test_address,
             core_auto_update_geoip_db,
             crate::adapters::update_release::check_release_update,
             crate::adapters::update_release::download_release_update,
             crate::adapters::update_release::install_release_update,
-            core_decide_connection_ask,
+            connection_ask_answer,
+            connection_ask_undo,
+            connection_ask_fit,
+            ip_country,
             core_sync_connection_ask_window,
             connection_ask_queue,
             core_clash_proxy_delay_test,
@@ -2240,13 +2527,13 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => {
                 // Don't drag the main window up when the reopen was triggered by
-                // interacting with the connection-ask popup (e.g. clicking Allow
+                // interacting with a popup (e.g. clicking Allow
                 // while main is hidden to tray). Only a genuine dock-click reopen
                 // with no popup on screen should restore main.
-                let ask_visible = app_handle
-                    .get_webview_window("connection-ask")
-                    .and_then(|w| w.is_visible().ok())
-                    .unwrap_or(false);
+                let ask_visible = ["connection-ask", night_window::WINDOW_LABEL]
+                    .iter()
+                    .filter_map(|label| app_handle.get_webview_window(label))
+                    .any(|w| w.is_visible().unwrap_or(false));
                 if !ask_visible {
                     if let Some(win) = app_handle.get_webview_window("main") {
                         let _ = win.unminimize();

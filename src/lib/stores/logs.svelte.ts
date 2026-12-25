@@ -1,26 +1,19 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { settingsStore } from "./settings.svelte";
 import { stripTerminalControls } from "$lib/core/log-message";
+import type { LogLine } from "$lib/core/logs";
+import { settingsStore } from "./settings.svelte";
 
-export interface LogEvent {
+interface LogEvent {
   level: number;
   message: string;
 }
 
-export interface LogLine {
-  id: number;
-  level: number;
-  message: string;
-  time: string;
-}
-
-// ponytail: cap at 2000, trim to 1000. Upgrade to ring buffer if cap grows past ~10k.
 const MAX_LOGS = 2000;
-const TRIM_TO = 1000;
+/** The core can write hundreds of lines a second; the page changes this often. */
+const FLUSH_MS = 250;
 
-// mihomo gRPC log levels: 0=PANIC 1=FATAL 2=ERROR 3=WARN 4=INFO 5=DEBUG 6=TRACE
-// Lower number = more severe. Filter: show only level <= threshold.
-const LOG_LEVEL_MAP: Record<string, number> = {
+// Lower is more serious. Lines above the chosen level are not kept.
+const LOG_LEVELS: Record<string, number> = {
   panic: 0,
   fatal: 1,
   error: 2,
@@ -32,41 +25,42 @@ const LOG_LEVEL_MAP: Record<string, number> = {
 };
 
 class LogsStore {
-  logs = $state<LogLine[]>([]);
+  /** Oldest first. Replaced as a whole, never changed in place. */
+  logs = $state.raw<LogLine[]>([]);
+  #waiting: LogLine[] = [];
+  #timer: ReturnType<typeof setTimeout> | null = null;
   #unlisten: UnlistenFn | null = null;
-  #idCounter = 0;
+  #nextId = 0;
 
   async init() {
     if (this.#unlisten) return;
-
-    this.#unlisten = await listen<LogEvent>("core-log-event", (event) => {
-      // Filter by configured log level
-      const threshold = LOG_LEVEL_MAP[settingsStore.settings.logLevel] ?? 4;
-      if (event.payload.level > threshold) return;
-
-      const now = new Date();
-      const time = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}.${now.getMilliseconds().toString().padStart(3, '0')}`;
-
-      this.logs.push({
-        id: this.#idCounter++,
-        level: event.payload.level,
-        message: stripTerminalControls(event.payload.message),
-        time,
+    this.#unlisten = await listen<LogEvent>("core-log-event", ({ payload }) => {
+      if (payload.level > (LOG_LEVELS[settingsStore.settings.logLevel] ?? 4)) return;
+      this.#waiting.push({
+        id: this.#nextId++,
+        at: Date.now(),
+        level: payload.level,
+        message: stripTerminalControls(payload.message),
       });
-
-      // Batch trim: amortize the cost of dropping old entries.
-      // One splice per ~1000 logs instead of shift() on every insert.
-      if (this.logs.length > MAX_LOGS) {
-        this.logs.splice(0, this.logs.length - TRIM_TO);
-      }
+      this.#timer ??= setTimeout(() => this.#flush(), FLUSH_MS);
     });
   }
 
+  #flush() {
+    this.#timer = null;
+    const lines = this.#waiting;
+    this.#waiting = [];
+    if (lines.length > 0) this.logs = [...this.logs, ...lines].slice(-MAX_LOGS);
+  }
+
   clear() {
+    this.#waiting = [];
     this.logs = [];
   }
 
   stopListening() {
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = null;
     this.#unlisten?.();
     this.#unlisten = null;
   }
