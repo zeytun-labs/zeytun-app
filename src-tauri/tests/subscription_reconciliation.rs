@@ -1007,7 +1007,7 @@ fn delete_nodes_resolves_every_dependency_kind_then_undo_restores_everything() {
         .iter()
         .all(|s| s.id != "a"));
 
-    f.db.undo_subscription_delete(&undo_token).unwrap();
+    f.db.undo_delete(&undo_token).unwrap();
     let restored = Db::new(f.db.path().to_path_buf());
     assert_eq!(
         serde_json::to_value(restored.load_profile("default").unwrap()).unwrap(),
@@ -1018,10 +1018,7 @@ fn delete_nodes_resolves_every_dependency_kind_then_undo_restores_everything() {
         .unwrap()
         .iter()
         .any(|s| s.id == "a"));
-    assert!(
-        f.db.undo_subscription_delete(&undo_token).is_err(),
-        "undo is one-shot"
-    );
+    assert!(f.db.undo_delete(&undo_token).is_err(), "undo is one-shot");
 }
 
 #[test]
@@ -1038,6 +1035,6 @@ fn undo_refuses_after_a_later_edit() {
     let mut p = f.db.load_profile("default").unwrap();
     p.rules[0].value = "edited.test".into();
     f.db.save_profile(&p).unwrap();
-    let error = f.db.undo_subscription_delete(&undo_token).unwrap_err();
+    let error = f.db.undo_delete(&undo_token).unwrap_err();
     assert!(error.to_string().contains("changed"), "{error}");
 }

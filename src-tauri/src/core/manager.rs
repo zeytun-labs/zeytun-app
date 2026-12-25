@@ -12,7 +12,7 @@ use crate::core::{
         CorePathsInfo, CorePreflightReport, CoreRuntimeStatus, CreatePolicyInput,
         CreateProfileInput, CreateProxyInput, DnsHostEntry, InboundMode, OutboundMode, ProfileMeta,
         ProxyOrigin, SelectPolicyMemberInput, SyncSummary, UpdateProfileInput, UpdateProxyInput,
-        ZeytunCore, DEFAULT_FINAL_OUTBOUND, DEFAULT_PROFILE_ID, DEFAULT_SELECTOR_POLICY_TAG,
+        ZeytunCore, DEFAULT_PROFILE_ID, DEFAULT_SELECTOR_POLICY_TAG,
     },
     events::EventBus,
     lifecycle::CoreLifecycle,
@@ -66,6 +66,7 @@ impl CoreManager {
         let active_id = db.active_profile_id()?;
         let mut profile = db.load_profile(&active_id)?;
         profile.normalize_policy_graph();
+        repair_missing_targets(&mut profile, &events);
         // Drop expired temp rules so compile/start never injects stale matches.
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -73,6 +74,9 @@ impl CoreManager {
             .unwrap_or(0);
         profile.temp_rules.retain(|r| !r.is_expired(now_ms));
         db.save_profile(&profile)?;
+        if let Err(error) = remove_unused_ruleset_files(&db, &app_data_dir) {
+            events.info("Could not clean up ruleset files", error.to_string());
+        }
 
         let binary_path = if events.is_headless() {
             // Isolated backend fixtures must never find/start the bundled core,
@@ -177,12 +181,18 @@ impl CoreManager {
             .subscription_delete_plan(&input, self.session_rules_for(&input.profile_id))?)
     }
 
-    pub fn subscription_delete_undo(
-        &mut self,
-        undo_token: &str,
-    ) -> Result<(), crate::error::CommandError> {
-        let profile = self.db.undo_subscription_delete(undo_token)?;
+    /// Undo a subscription, proxy or policy delete.
+    pub fn delete_undo(&mut self, undo_token: &str) -> Result<(), crate::error::CommandError> {
+        let mut profile = self.db.undo_delete(undo_token)?;
         if self.profile.id == profile.id {
+            // Not part of what was deleted, and the revision check doesn't
+            // cover them: keep the current values.
+            profile.local_proxy = self.profile.local_proxy.clone();
+            for rule in &self.profile.session_rules {
+                if !profile.session_rules.iter().any(|r| r.id == rule.id) {
+                    profile.session_rules.push(rule.clone());
+                }
+            }
             self.profile = profile;
         }
         Ok(())
@@ -526,6 +536,7 @@ impl CoreManager {
         let mut bundle = self.db.load_profile(id)?;
         bundle.outbound_mode = OutboundMode::Direct; // default state on activation
         bundle.normalize_policy_graph();
+        repair_missing_targets(&mut bundle, &self.events);
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)
@@ -1047,31 +1058,39 @@ impl CoreManager {
         link_parser::proxy_to_link(proxy).map_err(crate::error::CommandError::InvalidInput)
     }
 
-    pub fn delete_proxy(&mut self, proxy_tag: &str) -> Result<(), crate::error::CommandError> {
+    pub fn delete_proxy(
+        &mut self,
+        proxy_tag: &str,
+    ) -> Result<crate::core::dto::OutboundDeleteOutcome, crate::error::CommandError> {
         if !self.profile.proxies.iter().any(|p| p.tag == proxy_tag) {
             return Err(crate::error::CommandError::NotFound(format!(
-                "proxy `{}` not found",
-                proxy_tag
+                "proxy `{proxy_tag}` not found"
             )));
         }
-        self.profile.proxies.retain(|p| p.tag != proxy_tag);
-        // Clean up policy member references
-        for policy in &mut self.profile.policies {
-            if let Some(members) = policy.members.as_mut() {
-                members.retain(|m| m != proxy_tag);
-            }
+        self.delete_outbound(proxy_tag)
+    }
+
+    /// Remove one proxy or policy and resolve everything that used it, the way
+    /// a subscription delete does. Leaving a reference behind would make the
+    /// profile impossible to compile, so the core could never start again.
+    fn delete_outbound(
+        &mut self,
+        tag: &str,
+    ) -> Result<crate::core::dto::OutboundDeleteOutcome, crate::error::CommandError> {
+        let (after, plan) = crate::core::subscription_delete::plan_removal(
+            &self.profile,
+            std::collections::HashSet::from([tag.to_string()]),
+            &Default::default(),
+        );
+        if let Some(error) = plan.error {
+            return Err(crate::error::CommandError::InvalidInput(error));
         }
-        // Option A: repoint any rule targeting the deleted proxy to the default
-        // final outbound and flag it orphaned, so the config stays valid.
-        for rule in &mut self.profile.rules {
-            if rule.outbound == proxy_tag {
-                rule.outbound = DEFAULT_FINAL_OUTBOUND.to_string();
-                rule.orphaned = true;
-            }
-        }
-        self.profile.normalize_policy_graph();
-        self.db.save_profile(&self.profile)?;
-        Ok(())
+        let undo_token = self.db.save_with_undo(&self.profile, &after)?;
+        self.profile = after;
+        Ok(crate::core::dto::OutboundDeleteOutcome {
+            undo_token,
+            changes: plan.items,
+        })
     }
 
     pub fn create_policy(
@@ -1165,7 +1184,10 @@ impl CoreManager {
         Ok(updated_policy)
     }
 
-    pub fn delete_policy(&mut self, policy_tag: &str) -> Result<(), crate::error::CommandError> {
+    pub fn delete_policy(
+        &mut self,
+        policy_tag: &str,
+    ) -> Result<crate::core::dto::OutboundDeleteOutcome, crate::error::CommandError> {
         if policy_tag == DEFAULT_SELECTOR_POLICY_TAG {
             return Err(crate::error::CommandError::InvalidInput(
                 "cannot delete the default policy".to_string(),
@@ -1173,15 +1195,10 @@ impl CoreManager {
         }
         if !self.profile.policies.iter().any(|p| p.tag == policy_tag) {
             return Err(crate::error::CommandError::NotFound(format!(
-                "policy `{}` not found",
-                policy_tag
+                "policy `{policy_tag}` not found"
             )));
         }
-        self.profile.policies.retain(|p| p.tag != policy_tag);
-
-        self.profile.normalize_policy_graph();
-        self.db.save_profile(&self.profile)?;
-        Ok(())
+        self.delete_outbound(policy_tag)
     }
 
     pub fn validate_applied_selection(
@@ -1325,27 +1342,19 @@ impl CoreManager {
         Ok(file_path.to_string_lossy().into_owned())
     }
 
-    /// Replace full ruleset list (draft publish). Cleans orphaned local .srs files.
+    /// Replace full ruleset list (draft publish). A removed local ruleset
+    /// keeps its .srs file so the delete can be undone; the next launch drops it.
     pub fn update_rulesets(
         &mut self,
         rule_sets: Vec<crate::core::dto::RuleSet>,
     ) -> Result<(), crate::error::CommandError> {
-        let old = self.profile.rule_sets.clone().unwrap_or_default();
-        let new_sources: std::collections::HashSet<String> =
-            rule_sets.iter().map(|r| r.source.clone()).collect();
-
         let mut next_profile = self.profile.clone();
         next_profile.rule_sets = Some(rule_sets);
         next_profile.normalize_policy_graph();
         validate_profile_dns_rules(&next_profile)?;
+        ensure_no_new_missing_targets(&self.profile, &next_profile)?;
         self.db.save_profile(&next_profile)?;
         self.profile = next_profile;
-
-        for rs in &old {
-            if rs.kind == "local" && !new_sources.contains(rs.source.as_str()) {
-                let _ = std::fs::remove_file(&rs.source);
-            }
-        }
         Ok(())
     }
 
@@ -1463,17 +1472,13 @@ impl CoreManager {
     pub fn delete_ruleset(&mut self, id: String) -> Result<(), crate::error::CommandError> {
         if let Some(mut rule_sets) = self.profile.rule_sets.clone() {
             if let Some(idx) = rule_sets.iter().position(|r| r.id == id) {
-                let rs = rule_sets.remove(idx);
+                rule_sets.remove(idx);
                 let mut next_profile = self.profile.clone();
                 next_profile.rule_sets = Some(rule_sets);
                 next_profile.normalize_policy_graph();
                 validate_profile_dns_rules(&next_profile)?;
                 self.db.save_profile(&next_profile)?;
                 self.profile = next_profile;
-
-                if rs.kind == "local" {
-                    let _ = std::fs::remove_file(&rs.source);
-                }
             }
         }
         Ok(())
@@ -1483,9 +1488,12 @@ impl CoreManager {
         &mut self,
         rules: Vec<crate::core::dto::Rule>,
     ) -> Result<(), crate::error::CommandError> {
-        self.profile.rules = rules;
-        self.profile.normalize_policy_graph();
-        self.db.save_profile(&self.profile)?;
+        let mut next_profile = self.profile.clone();
+        next_profile.rules = rules;
+        next_profile.normalize_policy_graph();
+        ensure_no_new_missing_targets(&self.profile, &next_profile)?;
+        self.db.save_profile(&next_profile)?;
+        self.profile = next_profile;
         // Live overlay — rewrite config for cold start, push permanent without SIGHUP.
         self.write_config_file_only()?;
         self.push_permanent_rules_overlay()?;
@@ -1566,6 +1574,10 @@ impl CoreManager {
             .into_iter()
             .filter(|r| !matches!(r.kind, crate::core::dto::RuleType::Final))
             .collect();
+        let mut candidate = self.profile.clone();
+        candidate.session_rules = new_session.clone();
+        candidate.temp_rules = persisted.clone();
+        ensure_no_new_missing_targets(&self.profile, &candidate)?;
 
         // Detect session rules that were removed or had their outbound changed.
         // Their ask_group_key must be forgotten so the core's session cache
@@ -2326,6 +2338,70 @@ fn validate_dns_rules(
         }
     }
 
+    Ok(())
+}
+
+/// Fix references to outbounds that no longer exist (see
+/// `subscription_delete::repair_missing_targets`) and leave a trace in the log.
+fn repair_missing_targets(profile: &mut ZeytunCore, events: &EventBus) {
+    let repaired = crate::core::subscription_delete::repair_missing_targets(profile);
+    if repaired > 0 {
+        events.info(
+            "Repaired profile",
+            format!("{repaired} references to deleted outbounds now use an existing one"),
+        );
+    }
+}
+
+/// Refuse a save that would point something at an outbound that doesn't exist.
+/// References that were already broken don't block unrelated edits.
+fn ensure_no_new_missing_targets(
+    before: &ZeytunCore,
+    after: &ZeytunCore,
+) -> Result<(), crate::error::CommandError> {
+    use crate::core::subscription::SubscriptionManager;
+    let known_missing = SubscriptionManager::unknown_targets(before);
+    let mut missing = SubscriptionManager::unknown_targets(after)
+        .into_iter()
+        .filter(|tag| !known_missing.contains(tag))
+        .collect::<Vec<_>>();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    missing.sort();
+    Err(crate::error::CommandError::InvalidInput(format!(
+        "outbound no longer exists: {}",
+        missing.join(", ")
+    )))
+}
+
+/// Delete .srs files under `rulesets/` that no profile uses any more. Runs at
+/// launch, when no Undo and no unsaved ruleset draft can still need one.
+fn remove_unused_ruleset_files(
+    db: &Db,
+    app_data_dir: &std::path::Path,
+) -> Result<(), crate::error::CommandError> {
+    let Ok(entries) = fs::read_dir(app_data_dir.join("rulesets")) else {
+        return Ok(());
+    };
+    let mut used = std::collections::HashSet::new();
+    for meta in db.list_profiles()? {
+        let profile = db.load_profile(&meta.id)?;
+        used.extend(
+            profile
+                .rule_sets
+                .into_iter()
+                .flatten()
+                .filter_map(|r| PathBuf::from(r.source).file_name().map(ToOwned::to_owned)),
+        );
+    }
+    for path in entries.flatten().map(|entry| entry.path()) {
+        if path.extension().is_some_and(|ext| ext == "srs")
+            && path.file_name().is_some_and(|name| !used.contains(name))
+        {
+            let _ = fs::remove_file(&path);
+        }
+    }
     Ok(())
 }
 

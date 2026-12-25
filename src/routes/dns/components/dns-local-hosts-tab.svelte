@@ -1,6 +1,8 @@
 <script lang="ts">
   import { createActionQueue } from "$lib/composables/action-queue";
   import { useRowSelection } from "$lib/composables/row-selection.svelte";
+  import { describeDeleted, offerUndo } from "$lib/undo";
+  import { restoreRemoved } from "$lib/core/undo-delete";
   import SelectionRegion from "$lib/components/rule/selection-region.svelte";
   import RuleSelectionToolbar from "$lib/components/rule/rule-selection-toolbar.svelte";
   import DnsRowActions from "$lib/components/rule/dns-row-actions.svelte";
@@ -193,8 +195,21 @@
     isSaving = true;
     operationError = null;
     try {
-      await writes.run(() => persistHosts(hosts.filter((host) => !ids.includes(host.id))));
-      selection.replace(selection.ids.filter((id) => !ids.includes(id)));
+      await writes.run(async () => {
+        const before = hosts;
+        const deleted = before.filter((host) => ids.includes(host.id));
+        if (deleted.length === 0) return;
+        await persistHosts(before.filter((host) => !deleted.includes(host)));
+        selection.replace(selection.ids.filter((id) => !ids.includes(id)));
+        offerUndo({
+          what: describeDeleted(deleted.map((host) => host.domain), "local hosts"),
+          profileId: profileStore.profile?.id,
+          undo: () => writes.run(() => persistHosts(restoreRemoved(
+            profileStore.profile?.dns?.hosts ?? [], before,
+            new Set(deleted.map((host) => host.id)), (host) => host.id,
+          ))),
+        });
+      });
     } catch (error) {
       operationError = `Could not delete Local Hosts entries: ${errorMessage(error)}`;
       toast.error(operationError);

@@ -1,6 +1,6 @@
 [package]
 name = "zeytun"
-version = "0.2.6-beta"
+version = "0.2.7-beta"
 description = "Zeytun desktop client for application-aware network routing"
 authors = ["AmirHossein Sadeghi"]
 license = "GPL-3.0-only"
@@ -78,6 +78,7 @@ tauri-plugin-autostart = "2"
 tauri-plugin-updater = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
 objc2 = "0.6.4"
 objc2-app-kit = { version = "0.3.2", features = ["NSColor", "NSWindow", "NSToolbar", "NSView", "NSResponder", "NSApplication", "NSPanel"] }
 objc2-foundation = "0.3.2"

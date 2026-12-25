@@ -26,6 +26,7 @@ import type {
   RefreshResult,
   SubscriptionDeletePreview,
   SubscriptionDeletePlan,
+  OutboundDeleteOutcome,
   SubscriptionSettings,
   SubscriptionSource,
   ExportMode,
@@ -224,8 +225,9 @@ export function coreSubscriptionDeletePlan(input: DeleteSubscriptionInput) {
   return invoke<SubscriptionDeletePlan>("core_subscription_delete_plan", { input });
 }
 
-export function coreSubscriptionDeleteUndo(undoToken: string) {
-  return invoke<void>("core_subscription_delete_undo", { undo_token: undoToken });
+/** Undo a subscription, proxy or policy delete. */
+export function coreDeleteUndo(undoToken: string) {
+  return invoke<void>("core_delete_undo", { undo_token: undoToken });
 }
 
 export function coreSubscriptionMarkSummaryRead(
@@ -295,7 +297,7 @@ export function coreUpdateProxy(input: UpdateProxyInput) {
 }
 
 export function coreDeleteProxy(proxyId: string) {
-  return invoke<void>("core_delete_proxy", { proxy_id: proxyId });
+  return invoke<OutboundDeleteOutcome>("core_delete_proxy", { proxy_id: proxyId });
 }
 
 export function coreProxyExportLink(proxyId: string) {
@@ -311,7 +313,7 @@ export function coreUpdatePolicy(input: UpdatePolicyInput) {
 }
 
 export function coreDeletePolicy(policyId: string) {
-  return invoke<void>("core_delete_policy", { policy_id: policyId });
+  return invoke<OutboundDeleteOutcome>("core_delete_policy", { policy_id: policyId });
 }
 
 export function coreSelectPolicyMember(policy_tag: string, member_tag: string) {

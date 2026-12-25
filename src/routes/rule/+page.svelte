@@ -15,6 +15,8 @@
   import { useAsyncAction } from "$lib/composables/use-async-action.svelte";
 
   import { createActionQueue } from "$lib/composables/action-queue";
+  import { describeDeleted, offerUndo } from "$lib/undo";
+  import { restoreRemoved, withFreshId } from "$lib/core/undo-delete";
   import { useRowSelection } from "$lib/composables/row-selection.svelte";
   import SelectionRegion from "$lib/components/rule/selection-region.svelte";
   import RuleSelectionToolbar from "$lib/components/rule/rule-selection-toolbar.svelte";
@@ -350,27 +352,70 @@
   async function deleteRules(ids: number[]) {
     if (!profileStore.profile || action.saving) return;
     await action.run(() => writes.run(async () => {
-      await coreUpdateRules(rules.filter((r) => r.kind === "FINAL" || !ids.includes(r.id)));
+      const before = rules;
+      const deleted = before.filter((r) => r.kind !== "FINAL" && ids.includes(r.id));
+      if (deleted.length === 0) return;
+      await coreUpdateRules(before.filter((r) => !deleted.includes(r)));
       await profileStore.refresh();
       selectedRuleIds = selectedRuleIds.filter((id) => !ids.includes(id));
+      offerUndo({
+        what: describeDeleted(deleted.map((r) => r.value || r.kind), "rules"),
+        profileId: profileStore.profile?.id,
+        // Reads the store, not this page's state: the page may be gone by then.
+        undo: () => writes.run(async () => {
+          await coreUpdateRules(restoreRemoved(
+            (profileStore.profile?.rules ?? []) as Rule[], before,
+            new Set(deleted.map((r) => r.id)), (r) => r.id, withFreshId,
+          ));
+          await profileStore.refresh();
+        }),
+      });
     }));
   }
 
   async function deleteTempRules(ids: number[]) {
     if (!profileStore.profile || action.saving) return;
     await action.run(() => writes.run(async () => {
-      await coreUpdateTempRules(tempRules.filter((r) => !ids.includes(r.id)));
+      const before = tempRules;
+      const deleted = before.filter((r) => ids.includes(r.id));
+      if (deleted.length === 0) return;
+      await coreUpdateTempRules(before.filter((r) => !deleted.includes(r)));
       await profileStore.refresh();
       selectedTempRuleIds = selectedTempRuleIds.filter((id) => !ids.includes(id));
+      offerUndo({
+        what: describeDeleted(deleted.map((r) => r.value || r.kind), "temporary rules"),
+        profileId: profileStore.profile?.id,
+        undo: () => writes.run(async () => {
+          await coreUpdateTempRules(restoreRemoved(
+            [...(profileStore.profile?.temp_rules ?? []), ...(profileStore.profile?.session_rules ?? [])] as TempRule[],
+            before, new Set(deleted.map((r) => r.id)), (r) => r.id, withFreshId,
+          ));
+          await profileStore.refresh();
+        }),
+      });
     }));
   }
 
   async function deleteRulesets(ids: string[]) {
     if (!profileStore.profile || action.saving) return;
     await action.run(() => writes.run(async () => {
-      await coreUpdateRulesets(ruleSets.filter((r) => !ids.includes(r.id)));
+      const before = ruleSets;
+      const deleted = before.filter((r) => ids.includes(r.id));
+      if (deleted.length === 0) return;
+      await coreUpdateRulesets(before.filter((r) => !deleted.includes(r)));
       await profileStore.refresh();
       rulesetSelection.replace(rulesetSelection.ids.filter((id) => !ids.includes(id)));
+      offerUndo({
+        what: describeDeleted(deleted.map((r) => r.name || r.tag), "rule sets"),
+        profileId: profileStore.profile?.id,
+        undo: () => writes.run(async () => {
+          await coreUpdateRulesets(restoreRemoved(
+            (profileStore.profile?.rule_sets ?? []) as RuleSet[], before,
+            new Set(deleted.map((r) => r.id)), (r) => r.id,
+          ));
+          await profileStore.refresh();
+        }),
+      });
     }));
   }
 

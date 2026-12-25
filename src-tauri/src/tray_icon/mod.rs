@@ -1,4 +1,4 @@
-//! Platform-specific tray presentation. macOS uses native text, not a bitmap font.
+//! Platform-specific tray presentation. macOS draws native text into one image.
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -68,8 +68,7 @@ pub fn initial_icon(app: &AppHandle) -> tauri::Result<tauri::image::Image<'stati
     #[cfg(target_os = "macos")]
     {
         let _ = app;
-        // Tauri sizes the native button from this image's aspect ratio (18pt tall).
-        // Reserve 66pt for the logo and native text rows, with a single hit target.
+        // Placeholder until `initialize` draws the real image, at the same width.
         Ok(tauri::image::Image::new_owned(
             vec![0; 132 * 36 * 4],
             132,

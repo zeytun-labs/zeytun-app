@@ -1,5 +1,7 @@
 <script lang="ts">
   import { useRowSelection } from "$lib/composables/row-selection.svelte";
+  import { describeDeleted, offerUndo } from "$lib/undo";
+  import { restoreRemoved } from "$lib/core/undo-delete";
   import { Checkbox } from "$lib/components/ui/checkbox";
   import SelectionRegion from "$lib/components/rule/selection-region.svelte";
   import RuleSelectionToolbar from "$lib/components/rule/rule-selection-toolbar.svelte";
@@ -197,8 +199,26 @@
     }
     isSaving = true;
     try {
-      await persistServers(rawServers.filter((server) => !tags.includes(server.tag)));
+      const before = rawServers;
+      const deleted = before.filter((server) => tags.includes(server.tag));
+      if (deleted.length === 0) return;
+      await persistServers(before.filter((server) => !deleted.includes(server)));
       selection.replace(selection.ids.filter((tag) => !tags.includes(tag)));
+      offerUndo({
+        what: describeDeleted(deleted.map((server) => server.name || server.tag), "DNS servers"),
+        profileId: profileStore.profile?.id,
+        undo: async () => {
+          const profile = profileStore.profile;
+          if (!profile) throw new Error("No active profile is available.");
+          if (deleted.some((server) => !dnsDetourExists(server.detour, profile))) {
+            throw new Error("The outbound it used was deleted.");
+          }
+          await persistServers(restoreRemoved(
+            profile.dns?.servers ?? [], before,
+            new Set(deleted.map((server) => server.tag)), (server) => server.tag,
+          ));
+        },
+      });
     } catch (error) { operationError = errorMessage(error); }
     finally { isSaving = false; }
   }

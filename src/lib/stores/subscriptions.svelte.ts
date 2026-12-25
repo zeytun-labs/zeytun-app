@@ -7,7 +7,7 @@ import {
   coreSubscriptionDeletePreview,
   coreSubscriptionDelete,
   coreSubscriptionDeletePlan,
-  coreSubscriptionDeleteUndo,
+  coreDeleteUndo,
   coreSubscriptionMarkSummaryRead,
 } from "$lib/core/api";
 import type {
@@ -146,7 +146,7 @@ class SubscriptionsStore {
   }
 
   async undoDelete(undoToken: string, profileId: string): Promise<void> {
-    await coreSubscriptionDeleteUndo(undoToken);
+    await coreDeleteUndo(undoToken);
     await this.load(profileId);
     await profileStore.refresh();
   }

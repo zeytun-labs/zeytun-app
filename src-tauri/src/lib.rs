@@ -790,14 +790,11 @@ async fn core_subscription_delete_plan(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-async fn core_subscription_delete_undo(
+async fn core_delete_undo(
     undo_token: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), crate::error::CommandError> {
-    with_core_blocking(&state, move |core| {
-        core.subscription_delete_undo(&undo_token)
-    })
-    .await
+    with_core_blocking(&state, move |core| core.delete_undo(&undo_token)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -953,7 +950,7 @@ async fn core_update_proxy(
 async fn core_delete_proxy(
     proxy_id: String,
     state: tauri::State<'_, AppState>,
-) -> Result<(), crate::error::CommandError> {
+) -> Result<crate::core::dto::OutboundDeleteOutcome, crate::error::CommandError> {
     with_core_blocking(&state, move |core| core.delete_proxy(&proxy_id)).await
 }
 
@@ -985,7 +982,7 @@ async fn core_update_policy(
 async fn core_delete_policy(
     policy_id: String,
     state: tauri::State<'_, AppState>,
-) -> Result<(), crate::error::CommandError> {
+) -> Result<crate::core::dto::OutboundDeleteOutcome, crate::error::CommandError> {
     with_core_blocking(&state, move |core| core.delete_policy(&policy_id)).await
 }
 
@@ -2165,7 +2162,7 @@ pub fn run() {
             core_subscription_delete_preview,
             core_subscription_delete,
             core_subscription_delete_plan,
-            core_subscription_delete_undo,
+            core_delete_undo,
             core_subscription_mark_summary_read,
             core_subscription_job_status,
             core_subscription_job_cancel,

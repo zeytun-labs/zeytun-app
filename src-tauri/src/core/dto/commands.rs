@@ -148,6 +148,15 @@ pub struct SubscriptionDeletePlan {
     pub error: Option<String>,
 }
 
+/// Result of deleting one proxy or policy.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutboundDeleteOutcome {
+    /// Restores the profile if nothing changed since; short-lived.
+    pub undo_token: String,
+    /// What happened to everything that used the deleted outbound.
+    pub changes: Vec<DeletePlanItem>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubscriptionDeleteOutcome {
     /// Restores the profile and the source if nothing changed since; short-lived.

@@ -10,9 +10,11 @@
     coreCreatePolicy,
     coreUpdatePolicy,
     coreDeletePolicy,
+    coreDeleteUndo,
     coreSelectPolicyMember,
   } from "$lib/core/api";
   import type {
+    OutboundDeleteOutcome,
     OutboundMode,
     Proxy,
     ProxyPolicy,
@@ -26,6 +28,8 @@
   import { subscriptionsStore } from "$lib/stores/subscriptions.svelte";
   import { useAsyncAction } from "$lib/composables/use-async-action.svelte";
   import { toast } from "svelte-sonner";
+  import { offerUndo } from "$lib/undo";
+  import { describeDeleteChanges } from "$lib/core/undo-delete";
 
   import * as Tabs from "$lib/components/ui/tabs";
   import PolicyHeader from "$lib/components/policy/policy-header.svelte";
@@ -279,8 +283,20 @@
   }
 
   // --- Delete actions ---
-  // Always confirm before deleting a proxy — no pre-check on the frontend; the
-  // backend checks rule usage and repoints dependents to Direct on confirm.
+  // The backend resolves everything that used the deleted outbound and says what
+  // it changed; the toast repeats that and offers Undo.
+  function offerOutboundUndo(name: string, outcome: OutboundDeleteOutcome) {
+    offerUndo({
+      what: `"${name}"`,
+      description: describeDeleteChanges(outcome.changes),
+      undo: async () => {
+        await coreDeleteUndo(outcome.undo_token);
+        await profileStore.refresh();
+        profileStore.pendingRestart = true;
+      },
+    });
+  }
+
   function requestDeleteProxy(proxy: Proxy) {
     proxyToDelete = proxy;
     deleteProxyOpen = true;
@@ -288,21 +304,23 @@
 
   async function confirmDeleteProxy() {
     if (!proxyToDelete) return;
-    const tag = proxyToDelete.tag;
+    const { tag, title } = proxyToDelete;
     await action.run(async () => {
-      await coreDeleteProxy(tag);
+      const outcome = await coreDeleteProxy(tag);
       await profileStore.refresh();
       profileStore.pendingRestart = true;
       deleteProxyOpen = false;
       proxyToDelete = null;
+      offerOutboundUndo(title, outcome);
     });
   }
 
   async function deletePolicy(policy: ProxyPolicy) {
     await action.run(async () => {
-      await coreDeletePolicy(policy.tag);
+      const outcome = await coreDeletePolicy(policy.tag);
       await profileStore.refresh();
       profileStore.pendingRestart = true;
+      offerOutboundUndo(policy.name || policy.tag, outcome);
     });
   }
 
@@ -624,8 +642,8 @@
     <AlertDialog.Header>
       <AlertDialog.Title>Delete proxy?</AlertDialog.Title>
       <AlertDialog.Description>
-        Are you sure you want to delete this proxy? It might be used in specific
-        rules. Proceeding will fall back those rules to Direct.
+        Rules that use this proxy will use Global Proxy instead. You can undo
+        this for a few seconds.
       </AlertDialog.Description>
     </AlertDialog.Header>
     <AlertDialog.Footer>
