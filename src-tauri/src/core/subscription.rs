@@ -496,18 +496,15 @@ impl SubscriptionManager {
                 return Err("duplicate or reserved graph tag".into());
             }
         }
-        let known = graph
-            .keys()
-            .cloned()
-            .chain(builtins)
-            .chain(["reject".into(), "hijack-dns".into(), "bypass".into()])
-            .collect::<HashSet<_>>();
-        if Self::referenced_proxy_tags(profile)
-            .iter()
-            .any(|tag| !known.contains(tag))
-            || graph.values().flatten().any(|tag| !known.contains(tag))
-        {
-            return Err("candidate graph contains an unknown target".into());
+        let mut unknown = Self::unknown_targets(profile)
+            .into_iter()
+            .collect::<Vec<_>>();
+        if !unknown.is_empty() {
+            unknown.sort();
+            return Err(format!(
+                "the profile uses outbounds that no longer exist: {}",
+                unknown.join(", ")
+            ));
         }
         // Kahn's algorithm avoids recursive stack growth on large subscriptions.
         let mut remaining = graph
@@ -545,6 +542,32 @@ impl SubscriptionManager {
             return Err("candidate graph contains a policy/proxy dependency cycle".into());
         }
         Ok(())
+    }
+
+    /// Outbound tags something in the profile points at but nothing defines.
+    /// A profile with any of these can't be compiled.
+    pub(crate) fn unknown_targets(profile: &ZeytunCore) -> HashSet<String> {
+        let known = profile
+            .policies
+            .iter()
+            .map(|p| p.tag.as_str())
+            .chain(profile.proxies.iter().map(|p| p.tag.as_str()))
+            .chain([
+                "direct",
+                "block",
+                "dns-out",
+                "reject",
+                "hijack-dns",
+                "bypass",
+            ])
+            .collect::<HashSet<_>>();
+        let mut tags = Self::referenced_proxy_tags(profile);
+        // The root policy's members are derived, so the scan above skips them.
+        for policy in &profile.policies {
+            tags.extend(policy.members.iter().flatten().cloned());
+        }
+        tags.retain(|tag| !known.contains(tag.as_str()));
+        tags
     }
 
     fn referenced_proxy_tags(profile: &ZeytunCore) -> HashSet<String> {

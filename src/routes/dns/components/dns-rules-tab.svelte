@@ -1,6 +1,8 @@
 <script lang="ts">
   import { createActionQueue } from "$lib/composables/action-queue";
   import { useRowSelection } from "$lib/composables/row-selection.svelte";
+  import { describeDeleted, offerUndo } from "$lib/undo";
+  import { restoreRemoved } from "$lib/core/undo-delete";
   import SelectionRegion from "$lib/components/rule/selection-region.svelte";
   import RuleSelectionToolbar from "$lib/components/rule/rule-selection-toolbar.svelte";
   import { coreUpdateDnsRules } from "$lib/core/api";
@@ -153,8 +155,19 @@
   async function deleteRules(ids: string[]) {
     if (action.saving || profileStore.loading) return;
     await action.run(() => writes.run(async () => {
-      await persistRules((profileStore.profile?.dns?.rules ?? []).filter((r) => !ids.includes(r.id)));
+      const before = profileStore.profile?.dns?.rules ?? [];
+      const deleted = before.filter((r) => ids.includes(r.id));
+      if (deleted.length === 0) return;
+      await persistRules(before.filter((r) => !deleted.includes(r)));
       selection.replace(selection.ids.filter((id) => !ids.includes(id)));
+      offerUndo({
+        what: describeDeleted(deleted.map((r) => r.value || r.kind), "DNS rules"),
+        profileId: profileStore.profile?.id,
+        undo: () => writes.run(() => persistRules(restoreRemoved(
+          profileStore.profile?.dns?.rules ?? [], before,
+          new Set(deleted.map((r) => r.id)), (r) => r.id,
+        ))),
+      });
     }));
   }
 

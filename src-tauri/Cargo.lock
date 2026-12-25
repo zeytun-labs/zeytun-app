@@ -7387,10 +7387,11 @@ dependencies = [
 
 [[package]]
 name = "zeytun"
-version = "0.2.6-beta"
+version = "0.2.7-beta"
 dependencies = [
  "ab_glyph",
  "base64 0.22.1",
+ "block2",
  "flate2",
  "image",
  "imageproc",

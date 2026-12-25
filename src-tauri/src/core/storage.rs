@@ -236,22 +236,52 @@ impl Db {
             // Only a delete that actually happened uses up its preview; a
             // refused plan leaves it valid so the user can change a choice.
             self.lock_previews()?.remove(&input.preview_token);
-            let undo_token = uuid::Uuid::new_v4().to_string();
-            let mut undos = self
-                .delete_undos
-                .lock()
-                .map_err(|_| StorageError::Data("undo lock poisoned".into()))?;
-            undos.retain(|_, u| u.created.elapsed() < DELETE_UNDO_TTL);
-            undos.insert(
-                undo_token.clone(),
-                PendingDeleteUndo {
-                    before,
-                    source_row,
-                    graph_revision,
-                    created: std::time::Instant::now(),
-                },
-            );
+            let undo_token = self.remember_undo(before, source_row, graph_revision)?;
             Ok((after, undo_token))
+        })
+    }
+
+    /// Keep what a delete removed for as long as its Undo is offered.
+    fn remember_undo(
+        &self,
+        before: ZeytunCore,
+        source_row: Vec<(String, rusqlite::types::Value)>,
+        graph_revision: i64,
+    ) -> Result<String, StorageError> {
+        let token = uuid::Uuid::new_v4().to_string();
+        let mut undos = self
+            .delete_undos
+            .lock()
+            .map_err(|_| StorageError::Data("undo lock poisoned".into()))?;
+        undos.retain(|_, u| u.created.elapsed() < DELETE_UNDO_TTL);
+        undos.insert(
+            token.clone(),
+            PendingDeleteUndo {
+                before,
+                source_row,
+                graph_revision,
+                created: std::time::Instant::now(),
+            },
+        );
+        Ok(token)
+    }
+
+    /// Save `after` and return a short-lived token that puts `before` back.
+    pub fn save_with_undo(
+        &self,
+        before: &ZeytunCore,
+        after: &ZeytunCore,
+    ) -> Result<String, StorageError> {
+        self.with_conn(|conn| {
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            self.write_profile(&tx, after)?;
+            let graph_revision: i64 = tx.query_row(
+                "SELECT graph_revision FROM profile WHERE id=?1",
+                [&after.id],
+                |r| r.get(0),
+            )?;
+            tx.commit()?;
+            self.remember_undo(before.clone(), Vec::new(), graph_revision)
         })
     }
 
@@ -274,10 +304,10 @@ impl Db {
         })
     }
 
-    /// Put back the profile and source a delete removed, if nothing in the
-    /// profile changed since. Returns the restored profile (with its session
+    /// Put back what a delete removed (and its subscription source, if it had
+    /// one), if nothing in the profile changed since. Returns the restored profile (with its session
     /// rules as they were).
-    pub fn undo_subscription_delete(&self, undo_token: &str) -> Result<ZeytunCore, StorageError> {
+    pub fn undo_delete(&self, undo_token: &str) -> Result<ZeytunCore, StorageError> {
         let undo = self
             .delete_undos
             .lock()
@@ -298,18 +328,21 @@ impl Db {
                     "the profile changed after the delete; undo is no longer safe".into(),
                 ));
             }
-            let columns: Vec<&str> = undo.source_row.iter().map(|(c, _)| c.as_str()).collect();
-            let placeholders = (1..=columns.len())
-                .map(|i| format!("?{i}"))
-                .collect::<Vec<_>>();
-            tx.execute(
-                &format!(
-                    "INSERT INTO subscription_source ({}) VALUES ({})",
-                    columns.join(","),
-                    placeholders.join(",")
-                ),
-                rusqlite::params_from_iter(undo.source_row.iter().map(|(_, v)| v)),
-            )?;
+            // Only a subscription delete also removed a source row.
+            if !undo.source_row.is_empty() {
+                let columns: Vec<&str> = undo.source_row.iter().map(|(c, _)| c.as_str()).collect();
+                let placeholders = (1..=columns.len())
+                    .map(|i| format!("?{i}"))
+                    .collect::<Vec<_>>();
+                tx.execute(
+                    &format!(
+                        "INSERT INTO subscription_source ({}) VALUES ({})",
+                        columns.join(","),
+                        placeholders.join(",")
+                    ),
+                    rusqlite::params_from_iter(undo.source_row.iter().map(|(_, v)| v)),
+                )?;
+            }
             self.write_profile(&tx, &undo.before)?;
             tx.execute(
                 "UPDATE profile SET config_revision=config_revision+1 WHERE id=?1",

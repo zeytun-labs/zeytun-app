@@ -416,6 +416,48 @@ fn newly_empty_groups(before: &ZeytunCore, after: &ZeytunCore) -> Vec<String> {
         .collect()
 }
 
+/// Point whatever refers to a missing outbound at something that exists, so
+/// the profile compiles again. Older builds left such references behind when a
+/// policy or proxy was deleted, and the core then refused to start for good.
+/// Returns how many references were repaired.
+///
+/// Nothing is deleted here. A proxy chain with a missing hop is left alone:
+/// dropping the hop would silently change where its traffic exits.
+pub(crate) fn repair_missing_targets(profile: &mut ZeytunCore) -> usize {
+    let unknown = SubscriptionManager::unknown_targets(profile);
+    if unknown.is_empty() {
+        return 0;
+    }
+    let mut repaired = 0;
+    for dep in SubscriptionManager::references_to(profile, &unknown) {
+        let act = match dep.kind {
+            Kind::Route
+            | Kind::Final
+            | Kind::TempRule
+            | Kind::SessionRule
+            | Kind::RulesetAction => Act::Replace,
+            Kind::DnsDetour | Kind::RulesetDownloadPolicy | Kind::ProxyDetour => Act::Remove,
+            Kind::PolicyMember | Kind::PolicySelection | Kind::EmptyPolicy | Kind::ProxyChain => {
+                continue
+            }
+        };
+        let action = with_target(act, DEFAULT_SELECTOR_POLICY_TAG);
+        if apply(
+            profile,
+            dep.kind,
+            &dep.owner,
+            &unknown,
+            &action,
+            &mut HashSet::new(),
+        )
+        .is_ok()
+        {
+            repaired += 1;
+        }
+    }
+    repaired
+}
+
 /// Plan (and, through the returned profile, perform) deleting `source_id`'s
 /// nodes. `plan.error` is set when the result can't be applied.
 pub(crate) fn plan_delete(
@@ -423,15 +465,28 @@ pub(crate) fn plan_delete(
     source_id: &str,
     resolutions: &SubscriptionDeleteResolutions,
 ) -> (ZeytunCore, SubscriptionDeletePlan) {
-    let labels = Labels::new(before);
-    let mut after = before.clone();
-    let mut removed: HashSet<String> = after
+    let removed = before
         .proxies
         .iter()
         .filter(|p| p.source_id.as_deref() == Some(source_id))
         .map(|p| p.tag.clone())
         .collect();
+    plan_removal(before, removed, resolutions)
+}
+
+/// The same for any set of proxies and policies, given by tag.
+pub(crate) fn plan_removal(
+    before: &ZeytunCore,
+    mut removed: HashSet<String>,
+    resolutions: &SubscriptionDeleteResolutions,
+) -> (ZeytunCore, SubscriptionDeletePlan) {
+    let labels = Labels::new(before);
+    let mut after = before.clone();
     after.proxies.retain(|p| !removed.contains(&p.tag));
+    after.policies.retain(|p| !removed.contains(&p.tag));
+    // References that were already broken would fail validation below and
+    // block the delete, so they are resolved along with it.
+    removed.extend(SubscriptionManager::unknown_targets(before));
 
     let mut plan = SubscriptionDeletePlan::default();
     // Which deleted owner removed a tag, to explain follow-on items.
@@ -779,5 +834,64 @@ mod tests {
         assert_eq!(plan.summary.removed, 2);
         let mixed = after.policies.iter().find(|p| p.tag == "mixed").unwrap();
         assert_eq!(mixed.members.as_deref(), Some(&["m".to_string()][..]));
+    }
+
+    #[test]
+    fn deleting_a_policy_repoints_its_rules_so_the_profile_still_compiles() {
+        let mut before = profile();
+        before.rules.insert(0, rule(3, RuleType::Domain, "mixed"));
+        before.normalize_policy_graph();
+        let (after, plan) = plan_removal(
+            &before,
+            HashSet::from(["mixed".to_string()]),
+            &Default::default(),
+        );
+        assert_eq!(plan.error, None);
+        assert!(after.policies.iter().all(|p| p.tag != "mixed"));
+        let moved = after.rules.iter().find(|r| r.id == 3).unwrap();
+        assert_eq!(moved.outbound, DEFAULT_SELECTOR_POLICY_TAG);
+        assert!(moved.enabled);
+        assert_eq!(plan.items.len(), 1, "{:#?}", plan.items);
+        assert_eq!(SubscriptionManager::validate_candidate(&after), Ok(()));
+    }
+
+    #[test]
+    fn a_broken_reference_does_not_block_an_unrelated_delete() {
+        let mut before = profile();
+        before.rules.insert(0, rule(3, RuleType::Domain, "gone"));
+        let (after, plan) = plan_removal(
+            &before,
+            HashSet::from(["mixed".to_string()]),
+            &Default::default(),
+        );
+        assert_eq!(plan.error, None);
+        let repaired = after.rules.iter().find(|r| r.id == 3).unwrap();
+        assert_eq!(repaired.outbound, DEFAULT_SELECTOR_POLICY_TAG);
+    }
+
+    #[test]
+    fn repair_fixes_references_left_by_older_builds() {
+        let mut broken = profile();
+        broken.rules.insert(0, rule(3, RuleType::Domain, "gone"));
+        broken
+            .rules
+            .iter_mut()
+            .find(|r| r.id == FINAL_RULE_ID)
+            .unwrap()
+            .outbound = "gone".into();
+        assert!(SubscriptionManager::validate_candidate(&broken)
+            .unwrap_err()
+            .contains("gone"));
+        assert_eq!(repair_missing_targets(&mut broken), 2);
+        assert_eq!(SubscriptionManager::validate_candidate(&broken), Ok(()));
+        assert_eq!(broken.rules.iter().filter(|r| r.id == 3).count(), 1);
+        assert_eq!(repair_missing_targets(&mut broken), 0);
+        // A healthy profile is left exactly as it was.
+        let mut healthy = profile();
+        assert_eq!(repair_missing_targets(&mut healthy), 0);
+        assert_eq!(
+            serde_json::to_value(&healthy).unwrap(),
+            serde_json::to_value(profile()).unwrap()
+        );
     }
 }

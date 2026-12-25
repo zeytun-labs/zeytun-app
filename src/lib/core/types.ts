@@ -333,6 +333,13 @@ export type DeletePlanItem = {
   caused_by?: string;
 };
 
+/** Result of deleting one proxy or policy. */
+export type OutboundDeleteOutcome = {
+  undo_token: string;
+  /** What happened to everything that used it. */
+  changes: DeletePlanItem[];
+};
+
 export type ReplaceTarget = {
   tag: string;
   label: string;
