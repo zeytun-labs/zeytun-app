@@ -41,15 +41,24 @@ impl SubscriptionManager {
         profile: &ZeytunCore,
         source_id: &str,
     ) -> Vec<crate::core::dto::SubscriptionDependency> {
-        use crate::core::dto::{
-            RuleType, SubscriptionDependency, SubscriptionDependencyKind as Kind,
-        };
         let tags = profile
             .proxies
             .iter()
             .filter(|p| p.source_id.as_deref() == Some(source_id))
-            .map(|p| p.tag.as_str())
+            .map(|p| p.tag.clone())
             .collect::<HashSet<_>>();
+        Self::references_to(profile, &tags)
+    }
+
+    /// Every authored reference to one of `tags`. Owners that are themselves
+    /// in `tags` are skipped: they are going away with the rest.
+    pub(crate) fn references_to(
+        profile: &ZeytunCore,
+        tags: &HashSet<String>,
+    ) -> Vec<crate::core::dto::SubscriptionDependency> {
+        use crate::core::dto::{
+            RuleType, SubscriptionDependency, SubscriptionDependencyKind as Kind,
+        };
         let mut refs = Vec::new();
         let mut add = |kind, owner: String, target: &str| {
             if tags.contains(target) {
@@ -60,7 +69,7 @@ impl SubscriptionManager {
                 });
             }
         };
-        for policy in &profile.policies {
+        for policy in profile.policies.iter().filter(|p| !tags.contains(&p.tag)) {
             // Synthetic root membership and selection are registry-derived, not authored intent.
             if policy.tag != DEFAULT_SELECTOR_POLICY_TAG {
                 for tag in policy.members.iter().flatten() {
@@ -71,7 +80,7 @@ impl SubscriptionManager {
                 }
             }
         }
-        for proxy in &profile.proxies {
+        for proxy in profile.proxies.iter().filter(|p| !tags.contains(&p.tag)) {
             if let Ok(server) = link_parser::proxy_to_proxy_server(proxy) {
                 let mut detours = HashSet::new();
                 Self::server_references(&server, &mut detours);

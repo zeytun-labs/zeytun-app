@@ -25,6 +25,7 @@ import type {
   DeleteSubscriptionInput,
   RefreshResult,
   SubscriptionDeletePreview,
+  SubscriptionDeletePlan,
   SubscriptionSettings,
   SubscriptionSource,
   ExportMode,
@@ -215,7 +216,16 @@ export function coreSubscriptionDeletePreview(
 }
 
 export function coreSubscriptionDelete(input: DeleteSubscriptionInput) {
-  return invoke<void>("core_subscription_delete", { input });
+  return invoke<{ undo_token: string }>("core_subscription_delete", { input });
+}
+
+/** Dry run: what the chosen resolutions would do. Writes nothing. */
+export function coreSubscriptionDeletePlan(input: DeleteSubscriptionInput) {
+  return invoke<SubscriptionDeletePlan>("core_subscription_delete_plan", { input });
+}
+
+export function coreSubscriptionDeleteUndo(undoToken: string) {
+  return invoke<void>("core_subscription_delete_undo", { undo_token: undoToken });
 }
 
 export function coreSubscriptionMarkSummaryRead(

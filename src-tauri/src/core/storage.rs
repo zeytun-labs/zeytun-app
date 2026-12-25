@@ -136,6 +136,18 @@ pub struct Db {
     /// pragmas on each `save_profile`).
     conn: Mutex<Option<Connection>>,
     delete_previews: Mutex<HashMap<String, PendingSourceDelete>>,
+    delete_undos: Mutex<HashMap<String, PendingDeleteUndo>>,
+}
+
+const DELETE_PREVIEW_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+/// Long enough for the toast's Undo; the graph-revision check guards the rest.
+const DELETE_UNDO_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+struct PendingDeleteUndo {
+    before: ZeytunCore,
+    source_row: Vec<(String, rusqlite::types::Value)>,
+    graph_revision: i64,
+    created: std::time::Instant,
 }
 
 struct PendingSourceDelete {
@@ -147,63 +159,222 @@ struct PendingSourceDelete {
 }
 
 impl Db {
+    /// Delete a subscription source. `KeepAsManual` keeps its nodes as manual
+    /// ones; `DeleteNodes` removes them and resolves everything that used them
+    /// as the plan says (see `subscription_delete`). Returns the profile after
+    /// and a short-lived undo token.
     pub fn delete_subscription(
         &self,
         input: &crate::core::dto::DeleteSubscriptionInput,
         session_rules: &[TempRule],
-    ) -> Result<ZeytunCore, StorageError> {
-        use crate::core::{
-            dto::{SubscriptionDeleteMode, DEFAULT_SELECTOR_POLICY_TAG},
-            subscription::SubscriptionManager,
-        };
+    ) -> Result<(ZeytunCore, String), StorageError> {
+        use crate::core::{dto::SubscriptionDeleteMode, subscription::SubscriptionManager};
         if !input.confirmed {
             return Err(StorageError::Data(
                 "source deletion requires explicit confirmation".into(),
             ));
         }
         self.with_conn(|conn| {
-            let pending=self.delete_previews.lock().map_err(|_|StorageError::Data("preview lock poisoned".into()))?.remove(&input.preview_token).ok_or_else(||StorageError::Data("delete preview expired or unknown; preview again".into()))?;
             // A persisted authored-graph revision catches all SQLite writers,
             // including edit/undo, without invalidation by unrelated telemetry.
             // The exact snapshot also binds volatile sessions/source settings.
-            let tx=conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            let graph_revision:i64=tx.query_row("SELECT graph_revision FROM profile WHERE id=?1",[&input.profile_id],|r|r.get(0))?;
-            let (before,snapshot)=self.source_delete_snapshot(&tx,&input.profile_id,&input.source_id,session_rules)?;
-            if pending.profile_id!=input.profile_id || pending.source_id!=input.source_id || pending.graph_revision!=graph_revision || pending.snapshot!=snapshot || pending.created.elapsed()>=std::time::Duration::from_secs(300) {
-                return Err(StorageError::Data("stale delete preview; preview again".into()));
-            }
-            let dependencies=SubscriptionManager::deletion_dependencies(&before,&input.source_id);
-            if input.mode==SubscriptionDeleteMode::DeleteNodes && !dependencies.is_empty() { return Err(StorageError::Data("source nodes have dependencies; keep as manual or cancel".into())); }
-            match input.mode {
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let (before, _) = self.check_delete_preview(&tx, input, session_rules)?;
+            let source_row = Self::read_source_row(&tx, &input.profile_id, &input.source_id)?;
+            let mut after = match input.mode {
                 SubscriptionDeleteMode::KeepAsManual => {
-                    tx.execute("UPDATE proxy SET origin='manual',source_id=NULL,enabled=CASE WHEN available=0 THEN 0 ELSE enabled END WHERE profile_id=?1 AND source_id=?2",params![input.profile_id,input.source_id])?;
+                    tx.execute(
+                        "UPDATE proxy SET origin='manual',source_id=NULL,enabled=CASE WHEN available=0 THEN 0 ELSE enabled END WHERE profile_id=?1 AND source_id=?2",
+                        params![input.profile_id, input.source_id],
+                    )?;
+                    tx.execute(
+                        "DELETE FROM subscription_source WHERE profile_id=?1 AND id=?2",
+                        params![input.profile_id, input.source_id],
+                    )?;
+                    self.read_profile_raw(&tx, &input.profile_id)?
+                        .ok_or_else(|| StorageError::Data("profile not found".into()))?
                 }
                 SubscriptionDeleteMode::DeleteNodes => {
+                    let (after, plan) = crate::core::subscription_delete::plan_delete(
+                        &before,
+                        &input.source_id,
+                        &input.resolutions,
+                    );
+                    if let Some(error) = plan.error {
+                        return Err(StorageError::Data(error));
+                    }
+                    // Proxies reference their source row, so they go first.
+                    self.write_profile(&tx, &after)?;
                     tx.execute(
-                        "UPDATE policy
-                         SET selected_member_tag = (
-                             SELECT member_tag FROM policy_member
-                             WHERE profile_id = ?1 AND policy_tag = ?3
-                               AND member_tag NOT IN (SELECT tag FROM proxy WHERE profile_id = ?1 AND source_id = ?2)
-                             ORDER BY position ASC LIMIT 1
-                         )
-                         WHERE profile_id = ?1 AND tag = ?3 AND selected_member_tag IN (
-                             SELECT tag FROM proxy WHERE profile_id = ?1 AND source_id = ?2
-                         )",
-                        params![input.profile_id, input.source_id, DEFAULT_SELECTOR_POLICY_TAG],
+                        "DELETE FROM subscription_source WHERE profile_id=?1 AND id=?2",
+                        params![input.profile_id, input.source_id],
                     )?;
-                    tx.execute("DELETE FROM policy_member WHERE profile_id=?1 AND policy_tag=?3 AND member_tag IN (SELECT tag FROM proxy WHERE profile_id=?1 AND source_id=?2)",params![input.profile_id,input.source_id,DEFAULT_SELECTOR_POLICY_TAG])?;
-                    tx.execute("DELETE FROM proxy WHERE profile_id=?1 AND source_id=?2",params![input.profile_id,input.source_id])?;
+                    let mut written = self
+                        .read_profile_raw(&tx, &input.profile_id)?
+                        .ok_or_else(|| StorageError::Data("profile not found".into()))?;
+                    // Session rules live in memory only; keep the plan's copy.
+                    written.session_rules = after.session_rules;
+                    written
                 }
+            };
+            if input.mode == SubscriptionDeleteMode::KeepAsManual {
+                after.session_rules = session_rules.to_vec();
             }
-            tx.execute("DELETE FROM subscription_source WHERE profile_id=?1 AND id=?2",params![input.profile_id,input.source_id])?;
-            let mut after=self.read_profile_raw(&tx,&input.profile_id)?.ok_or_else(||StorageError::Data("profile not found".into()))?;
-            after.session_rules=session_rules.to_vec();
             SubscriptionManager::validate_candidate(&after).map_err(StorageError::Data)?;
-            if SubscriptionManager::runtime_changed(&before,&after) {tx.execute("UPDATE profile SET config_revision=config_revision+1 WHERE id=?1",[&input.profile_id])?;}
+            if SubscriptionManager::runtime_changed(&before, &after) {
+                tx.execute(
+                    "UPDATE profile SET config_revision=config_revision+1 WHERE id=?1",
+                    [&input.profile_id],
+                )?;
+            }
+            let graph_revision: i64 = tx.query_row(
+                "SELECT graph_revision FROM profile WHERE id=?1",
+                [&input.profile_id],
+                |r| r.get(0),
+            )?;
             tx.commit()?;
-            Ok(after)
+            // Only a delete that actually happened uses up its preview; a
+            // refused plan leaves it valid so the user can change a choice.
+            self.lock_previews()?.remove(&input.preview_token);
+            let undo_token = uuid::Uuid::new_v4().to_string();
+            let mut undos = self
+                .delete_undos
+                .lock()
+                .map_err(|_| StorageError::Data("undo lock poisoned".into()))?;
+            undos.retain(|_, u| u.created.elapsed() < DELETE_UNDO_TTL);
+            undos.insert(
+                undo_token.clone(),
+                PendingDeleteUndo {
+                    before,
+                    source_row,
+                    graph_revision,
+                    created: std::time::Instant::now(),
+                },
+            );
+            Ok((after, undo_token))
         })
+    }
+
+    /// The dry run behind the dialog: what `resolutions` would do, without
+    /// writing or using up the preview.
+    pub fn subscription_delete_plan(
+        &self,
+        input: &crate::core::dto::DeleteSubscriptionInput,
+        session_rules: &[TempRule],
+    ) -> Result<crate::core::dto::SubscriptionDeletePlan, StorageError> {
+        self.with_conn(|conn| {
+            let tx = conn.transaction()?;
+            let (before, _) = self.check_delete_preview(&tx, input, session_rules)?;
+            let (_, plan) = crate::core::subscription_delete::plan_delete(
+                &before,
+                &input.source_id,
+                &input.resolutions,
+            );
+            Ok(plan)
+        })
+    }
+
+    /// Put back the profile and source a delete removed, if nothing in the
+    /// profile changed since. Returns the restored profile (with its session
+    /// rules as they were).
+    pub fn undo_subscription_delete(&self, undo_token: &str) -> Result<ZeytunCore, StorageError> {
+        let undo = self
+            .delete_undos
+            .lock()
+            .map_err(|_| StorageError::Data("undo lock poisoned".into()))?
+            .remove(undo_token)
+            .filter(|u| u.created.elapsed() < DELETE_UNDO_TTL)
+            .ok_or_else(|| StorageError::Data("undo expired".into()))?;
+        self.with_conn(|conn| {
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let profile_id = undo.before.id.clone();
+            let graph_revision: i64 = tx.query_row(
+                "SELECT graph_revision FROM profile WHERE id=?1",
+                [&profile_id],
+                |r| r.get(0),
+            )?;
+            if graph_revision != undo.graph_revision {
+                return Err(StorageError::Data(
+                    "the profile changed after the delete; undo is no longer safe".into(),
+                ));
+            }
+            let columns: Vec<&str> = undo.source_row.iter().map(|(c, _)| c.as_str()).collect();
+            let placeholders = (1..=columns.len())
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>();
+            tx.execute(
+                &format!(
+                    "INSERT INTO subscription_source ({}) VALUES ({})",
+                    columns.join(","),
+                    placeholders.join(",")
+                ),
+                rusqlite::params_from_iter(undo.source_row.iter().map(|(_, v)| v)),
+            )?;
+            self.write_profile(&tx, &undo.before)?;
+            tx.execute(
+                "UPDATE profile SET config_revision=config_revision+1 WHERE id=?1",
+                [&profile_id],
+            )?;
+            tx.commit()?;
+            Ok(undo.before)
+        })
+    }
+
+    fn lock_previews(
+        &self,
+    ) -> Result<std::sync::MutexGuard<'_, HashMap<String, PendingSourceDelete>>, StorageError> {
+        self.delete_previews
+            .lock()
+            .map_err(|_| StorageError::Data("preview lock poisoned".into()))
+    }
+
+    /// The profile as the preview saw it, or an error if the preview is
+    /// unknown, expired, or the profile changed since.
+    fn check_delete_preview(
+        &self,
+        conn: &Connection,
+        input: &crate::core::dto::DeleteSubscriptionInput,
+        session_rules: &[TempRule],
+    ) -> Result<(ZeytunCore, String), StorageError> {
+        let previews = self.lock_previews()?;
+        let pending = previews.get(&input.preview_token).ok_or_else(|| {
+            StorageError::Data("delete preview expired or unknown; preview again".into())
+        })?;
+        let graph_revision: i64 = conn.query_row(
+            "SELECT graph_revision FROM profile WHERE id=?1",
+            [&input.profile_id],
+            |r| r.get(0),
+        )?;
+        let (before, snapshot) =
+            self.source_delete_snapshot(conn, &input.profile_id, &input.source_id, session_rules)?;
+        if pending.profile_id != input.profile_id
+            || pending.source_id != input.source_id
+            || pending.graph_revision != graph_revision
+            || pending.snapshot != snapshot
+            || pending.created.elapsed() >= DELETE_PREVIEW_TTL
+        {
+            return Err(StorageError::Data(
+                "stale delete preview; preview again".into(),
+            ));
+        }
+        Ok((before, snapshot))
+    }
+
+    /// The raw row, column by column, so undo can restore it exactly.
+    fn read_source_row(
+        conn: &Connection,
+        profile_id: &str,
+        source_id: &str,
+    ) -> Result<Vec<(String, rusqlite::types::Value)>, StorageError> {
+        let mut stmt =
+            conn.prepare("SELECT * FROM subscription_source WHERE profile_id=?1 AND id=?2")?;
+        let columns: Vec<String> = stmt.column_names().into_iter().map(String::from).collect();
+        let row = stmt.query_row(params![profile_id, source_id], |r| {
+            (0..columns.len())
+                .map(|i| r.get::<_, rusqlite::types::Value>(i))
+                .collect::<Result<Vec<_>, _>>()
+        })?;
+        Ok(columns.into_iter().zip(row).collect())
     }
 
     pub fn subscription_delete_preview(
@@ -222,6 +393,11 @@ impl Db {
                 |r| r.get(0),
             )?;
             let token = uuid::Uuid::new_v4().to_string();
+            let (_, plan) = crate::core::subscription_delete::plan_delete(
+                &profile,
+                source_id,
+                &Default::default(),
+            );
             let preview = SubscriptionDeletePreview {
                 profile_id: profile_id.into(),
                 source_id: source_id.into(),
@@ -235,13 +411,11 @@ impl Db {
                 dependencies: crate::core::subscription::SubscriptionManager::deletion_dependencies(
                     &profile, source_id,
                 ),
+                plan,
             };
             tx.commit()?;
-            let mut previews = self
-                .delete_previews
-                .lock()
-                .map_err(|_| StorageError::Data("preview lock poisoned".into()))?;
-            previews.retain(|_, p| p.created.elapsed() < std::time::Duration::from_secs(300));
+            let mut previews = self.lock_previews()?;
+            previews.retain(|_, p| p.created.elapsed() < DELETE_PREVIEW_TTL);
             previews.insert(
                 token,
                 PendingSourceDelete {
@@ -578,6 +752,7 @@ impl Db {
             path,
             conn: Mutex::new(None),
             delete_previews: Mutex::new(HashMap::new()),
+            delete_undos: Mutex::new(HashMap::new()),
         }
     }
 

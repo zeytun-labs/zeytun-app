@@ -147,17 +147,42 @@ impl CoreManager {
             .subscription_delete_preview(profile_id, source_id, session_rules)?)
     }
 
-    pub fn subscription_delete(
-        &mut self,
-        input: crate::core::dto::DeleteSubscriptionInput,
-    ) -> Result<(), crate::error::CommandError> {
-        let session_rules = if self.profile.id == input.profile_id {
+    fn session_rules_for(&self, profile_id: &str) -> &[crate::core::dto::TempRule] {
+        if self.profile.id == profile_id {
             self.profile.session_rules.as_slice()
         } else {
             &[]
-        };
-        let profile = self.db.delete_subscription(&input, session_rules)?;
+        }
+    }
+
+    pub fn subscription_delete(
+        &mut self,
+        input: crate::core::dto::DeleteSubscriptionInput,
+    ) -> Result<crate::core::dto::SubscriptionDeleteOutcome, crate::error::CommandError> {
+        let (profile, undo_token) = self
+            .db
+            .delete_subscription(&input, self.session_rules_for(&input.profile_id))?;
         if self.profile.id == input.profile_id {
+            self.profile = profile;
+        }
+        Ok(crate::core::dto::SubscriptionDeleteOutcome { undo_token })
+    }
+
+    pub fn subscription_delete_plan(
+        &self,
+        input: crate::core::dto::DeleteSubscriptionInput,
+    ) -> Result<crate::core::dto::SubscriptionDeletePlan, crate::error::CommandError> {
+        Ok(self
+            .db
+            .subscription_delete_plan(&input, self.session_rules_for(&input.profile_id))?)
+    }
+
+    pub fn subscription_delete_undo(
+        &mut self,
+        undo_token: &str,
+    ) -> Result<(), crate::error::CommandError> {
+        let profile = self.db.undo_subscription_delete(undo_token)?;
+        if self.profile.id == profile.id {
             self.profile = profile;
         }
         Ok(())

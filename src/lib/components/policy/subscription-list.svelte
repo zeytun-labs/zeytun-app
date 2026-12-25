@@ -1,19 +1,13 @@
 <script lang="ts">
   import { Button } from "$lib/components/ui/button";
-  import * as AlertDialog from "$lib/components/ui/alert-dialog";
   import * as ContextMenu from "$lib/components/ui/context-menu/index.js";
-  import * as RadioGroup from "$lib/components/ui/radio-group/index.js";
-  import { Label } from "$lib/components/ui/label/index.js";
   import Spinner from "$lib/components/ui/spinner/spinner.svelte";
   import ProxyQrDialog from "./proxy-qr-dialog.svelte";
+  import SubscriptionDeleteDialog from "./subscription-delete-dialog.svelte";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { subscriptionsStore } from "$lib/stores/subscriptions.svelte";
   import { profileStore } from "$lib/stores/profile.svelte";
-  import type {
-    SubscriptionSource,
-    SubscriptionDeletePreview,
-    SubscriptionDeleteMode,
-  } from "$lib/core/types";
+  import type { SubscriptionSource } from "$lib/core/types";
   import * as Empty from "$lib/components/ui/empty/index.js";
   import {
     Add01Icon,
@@ -77,10 +71,6 @@
   // Delete dialog state
   let deleteDialogOpen = $state(false);
   let deletingSource = $state<SubscriptionSource | null>(null);
-  let deletePreview = $state<SubscriptionDeletePreview | null>(null);
-  let loadingPreview = $state(false);
-  let deleteMode = $state<SubscriptionDeleteMode>("keep_as_manual");
-  let deleting = $state(false);
 
   async function handleRefreshSingle(source: SubscriptionSource) {
     if (subscriptionsStore.isRefreshing(source.id)) return;
@@ -103,44 +93,9 @@
     }
   }
 
-  async function openDeleteDialog(source: SubscriptionSource) {
+  function openDeleteDialog(source: SubscriptionSource) {
     deletingSource = source;
-    deletePreview = null;
-    loadingPreview = true;
     deleteDialogOpen = true;
-    deleteMode = "keep_as_manual";
-
-    try {
-      deletePreview = await subscriptionsStore.deletePreview(source.id);
-      if (deletePreview.dependencies.length === 0) {
-        deleteMode = "delete_nodes";
-      }
-    } catch (e: any) {
-      toast.error(`Failed to inspect dependencies: ${e?.message ?? e}`);
-      deleteDialogOpen = false;
-    } finally {
-      loadingPreview = false;
-    }
-  }
-
-  async function confirmDelete() {
-    if (!deletingSource || !deletePreview) return;
-    deleting = true;
-    try {
-      await subscriptionsStore.delete({
-        profile_id: deletePreview.profile_id,
-        source_id: deletePreview.source_id,
-        preview_token: deletePreview.preview_token,
-        confirmed: true,
-        mode: deleteMode,
-      });
-      toast.success(`Deleted subscription "${deletingSource.settings.name}"`);
-      deleteDialogOpen = false;
-    } catch (e: any) {
-      toast.error(`Failed to delete: ${e?.message ?? e}`);
-    } finally {
-      deleting = false;
-    }
   }
 
   function formatBytes(bytes: number): string {
@@ -478,97 +433,7 @@
   {/if}
 </div>
 
-<!-- Delete Confirmation Dialog -->
-<AlertDialog.Root bind:open={deleteDialogOpen}>
-  <AlertDialog.Content class="sm:max-w-md">
-    <AlertDialog.Header>
-      <AlertDialog.Title>Delete Subscription</AlertDialog.Title>
-      <AlertDialog.Description>
-        {#if loadingPreview}
-          Inspecting dependencies across policies, chains, and rules...
-        {:else if deletePreview}
-          Are you sure you want to delete "{deletingSource?.settings.name}"?
-          {#if deletePreview.dependencies.length > 0}
-            <div
-              class="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-500"
-            >
-              <p class="font-medium">
-                {deletePreview.dependencies.length} item(s) currently depend on proxies
-                from this source:
-              </p>
-              <ul class="mt-1 list-disc pl-4 space-y-0.5 text-[11px]">
-                {#each deletePreview.dependencies.slice(0, 5) as dep}
-                  <li>{dep.kind}: {dep.owner} uses {dep.proxy_tag}</li>
-                {/each}
-                {#if deletePreview.dependencies.length > 5}
-                  <li>...and {deletePreview.dependencies.length - 5} more</li>
-                {/if}
-              </ul>
-            </div>
-          {/if}
-        {/if}
-      </AlertDialog.Description>
-    </AlertDialog.Header>
-
-    {#if !loadingPreview && deletePreview}
-      <RadioGroup.Root bind:value={deleteMode} class="flex flex-col gap-3 py-2">
-        <div class="flex items-start gap-2.5">
-          <RadioGroup.Item
-            value="keep_as_manual"
-            id="del-keep-manual"
-            class="mt-0.5"
-          />
-          <div class="flex flex-col gap-0.5">
-            <Label
-              for="del-keep-manual"
-              class="font-medium text-xs cursor-pointer"
-            >
-              Keep proxies as Manual (Recommended)
-            </Label>
-            <span class="text-[11px] text-muted-foreground">
-              Converts existing proxies from this source to manual nodes so
-              your policies and routing rules keep working.
-            </span>
-          </div>
-        </div>
-
-        <div class="flex items-start gap-2.5">
-          <RadioGroup.Item
-            value="delete_nodes"
-            id="del-nodes"
-            class="mt-0.5"
-          />
-          <div class="flex flex-col gap-0.5">
-            <Label
-              for="del-nodes"
-              class="font-medium text-xs cursor-pointer"
-            >
-              Delete all nodes
-            </Label>
-            <span class="text-[11px] text-muted-foreground">
-              Removes all proxies from this source. Dependent rules will
-              fail-closed.
-            </span>
-          </div>
-        </div>
-      </RadioGroup.Root>
-    {/if}
-
-    <AlertDialog.Footer class="mt-4">
-      <AlertDialog.Cancel disabled={deleting}>Cancel</AlertDialog.Cancel>
-      <AlertDialog.Action
-        onclick={confirmDelete}
-        disabled={loadingPreview || deleting}
-        class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-      >
-        {#if deleting}
-          <Spinner class="mr-2 size-4 border-white/30 border-t-white" />
-        {/if}
-        Delete Subscription
-      </AlertDialog.Action>
-    </AlertDialog.Footer>
-  </AlertDialog.Content>
-</AlertDialog.Root>
+<SubscriptionDeleteDialog bind:open={deleteDialogOpen} source={deletingSource} />
 
 <ProxyQrDialog bind:open={qrOpen} link={qrLink} title={qrTitle} />
 

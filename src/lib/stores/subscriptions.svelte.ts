@@ -6,6 +6,8 @@ import {
   coreSubscriptionRefreshAll,
   coreSubscriptionDeletePreview,
   coreSubscriptionDelete,
+  coreSubscriptionDeletePlan,
+  coreSubscriptionDeleteUndo,
   coreSubscriptionMarkSummaryRead,
 } from "$lib/core/api";
 import type {
@@ -13,6 +15,7 @@ import type {
   SubscriptionSettings,
   DeleteSubscriptionInput,
   SubscriptionDeletePreview,
+  SubscriptionDeletePlan,
   RefreshResult,
 } from "$lib/core/types";
 import { profileStore } from "./profile.svelte";
@@ -130,9 +133,21 @@ class SubscriptionsStore {
     return await coreSubscriptionDeletePreview(targetId, sourceId);
   }
 
-  async delete(input: DeleteSubscriptionInput): Promise<void> {
-    await coreSubscriptionDelete(input);
+  /** Returns a short-lived token for `undoDelete`. */
+  async delete(input: DeleteSubscriptionInput): Promise<string> {
+    const { undo_token } = await coreSubscriptionDelete(input);
     await this.load(input.profile_id);
+    await profileStore.refresh();
+    return undo_token;
+  }
+
+  async deletePlan(input: DeleteSubscriptionInput): Promise<SubscriptionDeletePlan> {
+    return await coreSubscriptionDeletePlan(input);
+  }
+
+  async undoDelete(undoToken: string, profileId: string): Promise<void> {
+    await coreSubscriptionDeleteUndo(undoToken);
+    await this.load(profileId);
     await profileStore.refresh();
   }
 

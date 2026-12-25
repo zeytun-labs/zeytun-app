@@ -573,7 +573,7 @@ fn delete_preview_walks_all_typed_dependencies_without_writes_or_secrets() {
         .dependencies
         .iter()
         .map(|r| {
-            serde_json::to_value(&r.kind)
+            serde_json::to_value(r.kind)
                 .unwrap()
                 .as_str()
                 .unwrap()
@@ -624,14 +624,17 @@ fn dependent_delete_requires_confirmed_manual_conversion_and_preserves_intent() 
         preview_token: preview.preview_token,
         confirmed: false,
         mode: SubscriptionDeleteMode::DeleteNodes,
+        resolutions: Default::default(),
     };
     assert!(f.db.delete_subscription(&input, &sessions).is_err());
     input.confirmed = true;
-    assert!(f.db.delete_subscription(&input, &sessions).is_err());
-    let preview =
-        f.db.subscription_delete_preview("default", "a", &sessions)
-            .unwrap();
-    input.preview_token = preview.preview_token;
+    // A plan that can't be applied is refused, and the preview stays usable.
+    input.resolutions.strategy = ResolutionStrategy::ReplaceWith {
+        target: "saved".into(),
+    };
+    let refused = f.db.delete_subscription(&input, &sessions).unwrap_err();
+    assert!(refused.to_string().contains("being removed"), "{refused}");
+    input.resolutions = Default::default();
     input.mode = SubscriptionDeleteMode::KeepAsManual;
     f.db.delete_subscription(&input, &sessions).unwrap();
     let fresh = Db::new(f.db.path().to_path_buf());
@@ -686,6 +689,7 @@ fn delete_input(preview: SubscriptionDeletePreview) -> DeleteSubscriptionInput {
         preview_token: preview.preview_token,
         confirmed: true,
         mode: SubscriptionDeleteMode::KeepAsManual,
+        resolutions: Default::default(),
     }
 }
 #[test]
@@ -957,4 +961,83 @@ fn root_policy_selection_does_not_block_subscription_delete_and_resets_selection
         Some("saved"),
         "root policy selection must be reset"
     );
+}
+
+#[test]
+fn delete_nodes_resolves_every_dependency_kind_then_undo_restores_everything() {
+    use zeytun_lib::core::storage::{Db, Storage};
+    let f = DeleteFixture::new();
+    let sessions = delete_profile().session_rules;
+    let before = serde_json::to_value(f.db.load_profile("default").unwrap()).unwrap();
+    let preview =
+        f.db.subscription_delete_preview("default", "a", &sessions)
+            .unwrap();
+    assert!(preview.plan.error.is_none(), "{:?}", preview.plan.error);
+    let removed: std::collections::HashSet<_> = preview.proxy_tags.iter().cloned().collect();
+
+    // The dry run leaves the preview usable and writes nothing.
+    let mut input = delete_input(preview);
+    input.mode = SubscriptionDeleteMode::DeleteNodes;
+    let plan = f.db.subscription_delete_plan(&input, &sessions).unwrap();
+    assert!(plan
+        .items
+        .iter()
+        .any(|i| i.kind == SubscriptionDependencyKind::EmptyPolicy));
+
+    let (after, undo_token) = f.db.delete_subscription(&input, &sessions).unwrap();
+    let fresh = Db::new(f.db.path().to_path_buf());
+    let stored = fresh.load_profile("default").unwrap();
+    assert!(stored
+        .proxies
+        .iter()
+        .all(|p| p.source_id.as_deref() != Some("a")));
+    let mut check = stored.clone();
+    check.session_rules = after.session_rules.clone();
+    for tag in &removed {
+        assert!(
+            !serde_json::to_string(&check)
+                .unwrap()
+                .contains(&format!("\"{tag}\"")),
+            "{tag} still referenced"
+        );
+    }
+    assert!(fresh
+        .list_subscriptions("default")
+        .unwrap()
+        .iter()
+        .all(|s| s.id != "a"));
+
+    f.db.undo_subscription_delete(&undo_token).unwrap();
+    let restored = Db::new(f.db.path().to_path_buf());
+    assert_eq!(
+        serde_json::to_value(restored.load_profile("default").unwrap()).unwrap(),
+        before
+    );
+    assert!(restored
+        .list_subscriptions("default")
+        .unwrap()
+        .iter()
+        .any(|s| s.id == "a"));
+    assert!(
+        f.db.undo_subscription_delete(&undo_token).is_err(),
+        "undo is one-shot"
+    );
+}
+
+#[test]
+fn undo_refuses_after_a_later_edit() {
+    use zeytun_lib::core::storage::Storage;
+    let f = DeleteFixture::new();
+    let sessions = delete_profile().session_rules;
+    let mut input = delete_input(
+        f.db.subscription_delete_preview("default", "a", &sessions)
+            .unwrap(),
+    );
+    input.mode = SubscriptionDeleteMode::DeleteNodes;
+    let (_, undo_token) = f.db.delete_subscription(&input, &sessions).unwrap();
+    let mut p = f.db.load_profile("default").unwrap();
+    p.rules[0].value = "edited.test".into();
+    f.db.save_profile(&p).unwrap();
+    let error = f.db.undo_subscription_delete(&undo_token).unwrap_err();
+    assert!(error.to_string().contains("changed"), "{error}");
 }
