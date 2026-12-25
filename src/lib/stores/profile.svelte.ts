@@ -23,7 +23,6 @@ import type {
 } from "$lib/core/types";
 import { DEFAULT_POLICY_TAG } from "$lib/core/constants";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { runNetworkToggle } from "./network-toggles";
 
 class ProfileStore {
   profile = $state<CoreProfile | null>(null);
@@ -42,27 +41,12 @@ class ProfileStore {
   coreStatus = $state<CoreStatus>("connecting");
 
   /// True when a core restart is required for changes to take effect.
-  /// Set by control-center/settings when user toggles something needing restart.
+  /// Set by settings when user toggles something needing restart.
   /// Cleared when user clicks "Restart Core" in topbar.
   get pendingRestart() { return this.runtime?.pending_apply ?? false; }
   set pendingRestart(_requested: boolean) {
     // Existing setters request a read-back, never invent applied/saved state.
     void this.refresh().catch((error) => console.error("Profile refresh failed", error));
-  }
-  networkToggle = $state<"systemProxy" | "tun" | null>(null);
-
-  async toggleNetwork(
-    kind: "systemProxy" | "tun",
-    action: () => Promise<void>,
-  ) {
-    await runNetworkToggle(
-      () => this.networkToggle,
-      (value) => {
-        this.networkToggle = value;
-      },
-      action,
-      () => this.refresh(),
-    )(kind);
   }
 
   isRunning = $derived(this.coreStatus === "running");
@@ -79,6 +63,9 @@ class ProfileStore {
   outboundMode = $derived<OutboundMode>(
     this.profile?.outbound_mode ?? "direct",
   );
+
+  /// Not the same as "not loaded yet".
+  hasNoServers = $derived(this.profile?.proxies.length === 0);
 
   /// The currently-active profile's registry entry.
   activeProfile = $derived<ProfileMeta | null>(

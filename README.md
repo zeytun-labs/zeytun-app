@@ -83,12 +83,12 @@ Zeytun is a cross-platform desktop app: one Tauri interface on top of a sing-box
    ```bash
    xattr -cr /Applications/Zeytun.app
    ```
-3. Add subscriptions under **Policy → Subscriptions**, or import proxy links in **Policy → Proxies & Policies**. Export or import native `.zeytun.json` profile documents from the profile menu. Select a proxy in the group you want to use.
-4. Choose **Global Proxy** to use your selected proxy, or **Rule-based Proxy** to follow routing rules. Zeytun starts in **Direct Outbound** mode on each launch.
-5. Enable **System Proxy** for applications that respect the system proxy settings, or **TUN** for tunnel-based capture. TUN requires administrator permission.
-6. Open **Traffic Monitor** to inspect the connections handled by Zeytun and create rules from them.
+3. Paste the link your provider gave you on **Home**, or add servers later in **Servers**. To move from another computer, import a `.zeytun.json` file from the profile menu.
+4. On **Home**, choose **By rules** to follow your rules, or **All traffic** to send everything through the server. **Direct** sends nothing through it, and a profile always opens in **Direct** when you switch to it.
+5. Under **Which apps to cover**, choose **System Proxy** for browsers and most apps, or **TUN** for all apps. TUN needs administrator permission. Then press the power button.
+6. Open **Activity** to see what your apps connect to and make rules from it.
 
-Some settings need **Restart Core** before they take effect. To try Connection Ask, enable it under **Settings → Network**, restart the core, and use Rule-based Proxy mode.
+Some changes need a restart of the connection; Zeytun shows a **Restart** button when they do. To be asked about new connections, turn that on under **Settings → Network** and use **By rules**.
 
 ### Core and country data
 

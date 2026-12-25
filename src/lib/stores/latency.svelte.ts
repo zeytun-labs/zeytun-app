@@ -25,6 +25,8 @@ async function allowUiToPaint() {
 
 class LatencyStore {
   latencyMap = $state<Record<string, number | null>>({});
+  /** When each server was last measured, unix ms. */
+  testedAt = $state<Record<string, number>>({});
   testingAll = $state(false);
   testingProxyIds = $state<Set<string>>(new Set());
 
@@ -40,13 +42,13 @@ class LatencyStore {
     const profile = profileStore.profile;
     if (!profile || !profileStore.isRunning) {
       return !profileStore.isRunning
-        ? "Core must be running to perform URL test."
-        : "No profile available.";
+        ? "Turn Zeytun on first."
+        : "Your servers are not loaded yet.";
     }
 
     const targets = proxies.filter((proxy) => proxy.enabled);
     if (targets.length === 0) {
-      return "No enabled proxies in this group.";
+      return "There are no servers to test.";
     }
 
     this.testingAll = true;
@@ -97,7 +99,7 @@ class LatencyStore {
       );
 
       if (missing.length > 0) {
-        errorMsg = `Some proxies were not found in clash API: ${missing.join(", ")}`;
+        errorMsg = `Restart Zeytun to test these new servers: ${missing.join(", ")}`;
       }
     } catch (err) {
       errorMsg = errorMessage(err);
@@ -111,7 +113,7 @@ class LatencyStore {
   async runUrlTestSingle(proxy: Proxy): Promise<string | null> {
     const profile = profileStore.profile;
     if (!profile || !profileStore.isRunning) {
-      return "Core must be running to perform URL test.";
+      return "Turn Zeytun on first.";
     }
 
     this.#addToTesting(proxy.tag);
@@ -123,7 +125,7 @@ class LatencyStore {
       const clashData = await coreClashProxies();
       const proxyTag = this.#findProxyTagInClash(proxy, clashData.proxies, profile);
       if (!proxyTag) {
-        return `Could not find proxy "${proxy.title}" in clash API.`;
+        return `Restart Zeytun to test "${proxy.title}".`;
       }
       const testUrl = settingsStore.settings.proxyTestUrl || DELAY_TEST_URL;
       const result = await coreClashProxyDelayTest(
@@ -152,19 +154,23 @@ class LatencyStore {
     try {
       const clashData = await coreClashProxies();
       const updated: Record<string, number | null> = {};
+      const times: Record<string, number> = {};
       const { proxyTags } = this.#allocateRuntimeTags(profile);
 
       for (const proxy of profile.proxies) {
         const tag = proxyTags[proxy.tag];
         const info = clashData.proxies[tag] as
-          | { history?: { delay: number }[] }
+          | { history?: { delay: number; time?: string }[] }
           | undefined;
         if (info?.history && info.history.length > 0) {
           const last = info.history[info.history.length - 1];
           updated[proxy.tag] = last.delay > 0 ? last.delay : null;
+          const time = Date.parse(last.time ?? "");
+          if (time > 0) times[proxy.tag] = time;
         }
       }
       this.latencyMap = updated;
+      this.testedAt = times;
     } catch {
     }
   }
@@ -204,6 +210,7 @@ class LatencyStore {
       ...this.latencyMap,
       [proxy.tag]: result.delay ?? null,
     };
+    this.testedAt = { ...this.testedAt, [proxy.tag]: Date.now() };
   }
 
   #addToTesting(proxyTag: string) {

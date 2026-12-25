@@ -1,68 +1,40 @@
 <script lang="ts">
+  import { HugeiconsIcon } from "@hugeicons/svelte";
+  import { Alert02Icon } from "@hugeicons/core-free-icons";
+  import { page } from "$app/state";
+  import { Button } from "$lib/components/ui/button";
+  import { noticeOf } from "$lib/core/notices";
   import { notificationStore } from "$lib/stores/notifications.svelte";
-  import { Button } from "$lib/components/ui/button/index.js";
-  import { coreStart } from "$lib/core/api";
-  import { toast } from "svelte-sonner";
+  import { powerStore } from "$lib/stores/power.svelte";
 
-  const sticky = $derived(notificationStore.stickyCritical);
-  let restarting = $state(false);
+  const item = $derived(notificationStore.stickyCritical[0]);
+  const notice = $derived(
+    item && noticeOf(item, { subscription: () => undefined, set: () => undefined }),
+  );
+  const canTurnOn = $derived(notice?.action?.does === "turn-on" && powerStore.phase === "off");
+  // Home says the same thing itself, with more room.
+  const shown = $derived(
+    notice && !(page.url.pathname === "/" && (powerStore.error || powerStore.stoppedByItselfAt)),
+  );
 
-  async function handleRestartCore() {
-    restarting = true;
-    try {
-      await coreStart();
-      notificationStore.dismissAllCritical();
-      toast.success("Core restarted");
-    } catch {
-      toast.error("Failed to restart core");
-    } finally {
-      restarting = false;
-    }
+  async function turnOn() {
+    await powerStore.start();
+    if (powerStore.isOn) notificationStore.dismissAllCritical();
   }
 </script>
 
-{#if sticky.length > 0}
-  <div
-    class="bg-destructive text-destructive-foreground flex shrink-0 items-center gap-2 px-3.5 py-1.5 text-xs transition-all duration-200"
-    role="alert"
-  >
-    <span class="font-bold uppercase tracking-wider text-[10px] bg-destructive-foreground/15 px-1.5 py-0.5 rounded shrink-0">
-      Critical
-    </span>
-    <span class="min-w-0 flex-1 truncate font-medium" title={sticky[0].message || sticky[0].title}>
-      {sticky[0].title}{sticky[0].message ? ` — ${sticky[0].message}` : ""}
-    </span>
-    {#if sticky.length > 1}
-      <span class="opacity-80 shrink-0 text-[11px] font-mono">+{sticky.length - 1}</span>
-    {/if}
-    {#if sticky[0].code === "SERVICE_FATAL"}
-      <Button
-        size="sm"
-        variant="secondary"
-        class="h-6 shrink-0 px-2 text-[11px] font-medium"
-        disabled={restarting}
-        onclick={handleRestartCore}
-      >
-        {restarting ? "Restarting…" : "Restart Core"}
-      </Button>
-    {/if}
-    <Button
-      size="sm"
-      variant="secondary"
-      class="h-6 shrink-0 px-2 text-[11px] font-medium opacity-90 hover:opacity-100"
-      onclick={() => notificationStore.dismissCritical(sticky[0].id)}
-    >
-      Dismiss
-    </Button>
-    {#if sticky.length > 1}
-      <Button
-        size="sm"
-        variant="ghost"
-        class="h-6 shrink-0 px-2 text-[11px] text-destructive-foreground hover:bg-destructive-foreground/10"
-        onclick={() => notificationStore.dismissAllCritical()}
-      >
-        Dismiss All
-      </Button>
-    {/if}
+{#if shown && notice}
+  <div class="shrink-0 pt-5 pr-6 pl-2">
+    <div role="alert" class="bg-destructive-tint flex items-center gap-3 rounded-[20px] py-3 ps-4 pe-3">
+      <HugeiconsIcon icon={Alert02Icon} class="text-destructive size-5 shrink-0" />
+      <div class="min-w-0 flex-1">
+        <div class="text-[13px] font-medium">{notice.title}</div>
+        <div class="text-muted-foreground truncate text-xs select-text" title={notice.text}>{notice.text}</div>
+      </div>
+      {#if canTurnOn}
+        <Button size="sm" onclick={() => void turnOn()}>Turn on again</Button>
+      {/if}
+      <Button size="sm" variant="secondary" onclick={() => notificationStore.dismissAllCritical()}>Dismiss</Button>
+    </div>
   </div>
 {/if}

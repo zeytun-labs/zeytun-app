@@ -24,6 +24,8 @@ use crate::core::{
 
 const DNS_HOSTS_SERVER_TAG: &str = "local-hosts";
 
+pub mod connection_answers;
+
 pub struct CoreManager {
     app_data_dir: PathBuf,
     resource_dir: Option<PathBuf>,
@@ -386,6 +388,9 @@ impl CoreManager {
                 "Profile name is required".into(),
             ));
         }
+        if let Some(source) = input.copy_from {
+            return self.profile_copy(&source, name, input.icon);
+        }
         let url = input.subscription_url.filter(|u| !u.trim().is_empty());
         let id = self.allocate_profile_id(&name);
         let meta = ProfileMeta {
@@ -422,6 +427,28 @@ impl CoreManager {
             .into_iter()
             .find(|p| p.id == id)
             .unwrap_or(meta))
+    }
+
+    pub fn profile_counts(
+        &self,
+    ) -> Result<Vec<crate::core::dto::ProfileCounts>, crate::error::CommandError> {
+        self.db.profile_counts().map_err(Into::into)
+    }
+
+    /// The same as exporting a profile and importing the file, so a copy
+    /// follows the rules both of those already have.
+    fn profile_copy(
+        &mut self,
+        source: &str,
+        name: String,
+        icon: Option<String>,
+    ) -> Result<ProfileMeta, crate::error::CommandError> {
+        use crate::core::profile_document::{ExportMode, ProfileDocument};
+        let raw = self.profile_export(source, ExportMode::Full)?;
+        let mut doc =
+            ProfileDocument::decode(&raw).map_err(crate::error::CommandError::InvalidInput)?;
+        doc.profile.icon = icon;
+        self.import_document(doc, Some(name))
     }
 
     pub fn profile_update(
@@ -595,6 +622,14 @@ impl CoreManager {
     ) -> Result<ProfileMeta, crate::error::CommandError> {
         let doc = crate::core::profile_document::ProfileDocument::decode(raw)
             .map_err(crate::error::CommandError::InvalidInput)?;
+        self.import_document(doc, custom_name)
+    }
+
+    fn import_document(
+        &mut self,
+        doc: crate::core::profile_document::ProfileDocument,
+        custom_name: Option<String>,
+    ) -> Result<ProfileMeta, crate::error::CommandError> {
         let chosen_name = custom_name
             .map(|n| n.trim().to_string())
             .filter(|n| !n.is_empty())
@@ -1579,32 +1614,6 @@ impl CoreManager {
         candidate.temp_rules = persisted.clone();
         ensure_no_new_missing_targets(&self.profile, &candidate)?;
 
-        // Detect session rules that were removed or had their outbound changed.
-        // Their ask_group_key must be forgotten so the core's session cache
-        // doesn't shadow the deletion/edit with a stale cached decision.
-        let mut forget_keys: Vec<String> = Vec::new();
-        for old in &self.profile.session_rules {
-            if let Some(key) = &old.ask_group_key {
-                let still_exists = new_session
-                    .iter()
-                    .any(|n| n.id == old.id && n.outbound == old.outbound);
-                if !still_exists {
-                    forget_keys.push(key.clone());
-                }
-            }
-        }
-        if !forget_keys.is_empty() {
-            if let Some(clash) = self.lifecycle.clash_api() {
-                if let Err(e) = clash.forget_ask_session_keys(&forget_keys) {
-                    // If the forget POST fails, the core's ask session cache
-                    // keeps the stale decision and ask never re-fires after
-                    // the session rule is deleted — surface it instead of
-                    // silently swallowing (stale core binary was the cause).
-                    crate::clog!("Failed to forget ask session keys {forget_keys:?}: {e:?}");
-                }
-            }
-        }
-
         self.profile.session_rules = new_session;
         self.profile.temp_rules = persisted
             .into_iter()
@@ -1693,11 +1702,6 @@ impl CoreManager {
                 })?;
             self.profile.temp_rules.remove(idx)
         };
-        // The promoted rule originated from an ask decision the core cached
-        // in its ask session map. Once the temp/session rule is gone, that
-        // entry would outlive it and silently re-apply the old decision
-        // after the permanent rule is deleted — clear it on promote.
-        let ask_key = temp.ask_group_key.clone();
         let permanent = temp.to_rule();
 
         let exists = self.profile.rules.iter().any(|r| {
@@ -1735,15 +1739,6 @@ impl CoreManager {
         self.write_config_file_only()?;
         self.push_temp_rules_overlay()?;
         self.push_permanent_rules_overlay()?;
-        // The core cached the original ask decision; with the temp/session
-        // rule gone it would shadow the promoted rule after deletion.
-        if let Some(key) = ask_key {
-            if let Some(clash) = self.lifecycle.clash_api() {
-                if let Err(e) = clash.forget_ask_session_keys(&[key]) {
-                    crate::clog!("Failed to forget ask session key after promote: {e:?}");
-                }
-            }
-        }
         self.flush_connections_after_live_rules();
         Ok(())
     }
@@ -1756,166 +1751,11 @@ impl CoreManager {
         if cfg.timeout_ms < 1000 {
             cfg.timeout_ms = 1000;
         }
-        if cfg.group_by != "process_dest" {
-            cfg.group_by = "process".to_string();
-        }
         self.profile.local_proxy.connection_ask = Some(cfg);
         self.profile.normalize_policy_graph();
         self.db.save_local_proxy(&self.profile.local_proxy)?;
         // No auto-reload: persisted only. Takes effect when the user hits
         // "Restart Core" (frontend flags pendingRestart).
-        Ok(())
-    }
-
-    /// Decide held unmatched connection; optionally append permanent rule.
-    pub fn decide_connection_ask(
-        &mut self,
-        id: String,
-        outbound: String,
-        reject: bool,
-        remember: bool,
-        process_path: Option<String>,
-        process_bundle: Option<String>,
-        dest_host: Option<String>,
-        group_by: Option<String>,
-    ) -> Result<(), crate::error::CommandError> {
-        let action = if reject {
-            "reject"
-        } else if outbound.is_empty() {
-            "final"
-        } else if outbound.eq_ignore_ascii_case("direct") {
-            "direct"
-        } else {
-            "route"
-        };
-        let clash = self
-            .lifecycle
-            .clash_api()
-            .ok_or_else(|| crate::error::CommandError::Internal("clash api unavailable".into()))?;
-        clash
-            .decide_connection_ask(&id, &outbound, action, reject)
-            .map_err(|e| crate::error::CommandError::Internal(format!("{e:?}")))?;
-
-        if reject {
-            return Ok(());
-        }
-
-        let path = process_path.unwrap_or_default();
-        if path.is_empty() {
-            return Ok(());
-        }
-
-        // ponytail: AND process+domain when headless multi-item rules exposed.
-        let _ = (dest_host, group_by);
-        let (kind, value) = process_rule_kind_value(&path, process_bundle.as_deref());
-
-        if remember {
-            // ── Permanent rule (survives reload, persisted to DB) ──────────
-            let rule_exists = self
-                .profile
-                .rules
-                .iter()
-                .any(|r| r.kind == kind && r.value == value && r.outbound == outbound);
-            if rule_exists {
-                return Ok(());
-            }
-
-            let next_id = self
-                .profile
-                .rules
-                .iter()
-                .filter(|r| r.kind != crate::core::dto::RuleType::Final)
-                .map(|r| r.id)
-                .max()
-                .unwrap_or(0)
-                .saturating_add(1);
-
-            let new_rule = crate::core::dto::Rule {
-                id: next_id,
-                kind,
-                value,
-                outbound: if outbound.is_empty() {
-                    "direct".to_string()
-                } else {
-                    outbound
-                },
-                comment: "Ask remember".to_string(),
-                rule_set: None,
-                orphaned: false,
-                enabled: true,
-            };
-
-            let mut rules = self.profile.rules.clone();
-            let final_rules: Vec<_> = rules
-                .iter()
-                .filter(|r| r.kind == crate::core::dto::RuleType::Final)
-                .cloned()
-                .collect();
-            rules.retain(|r| r.kind != crate::core::dto::RuleType::Final);
-            rules.insert(0, new_rule);
-            rules.extend(final_rules);
-
-            self.profile.rules = rules;
-            self.profile.normalize_policy_graph();
-            self.db.save_profile(&self.profile)?;
-            // Push permanent overlay so the rule takes effect without reload.
-            self.write_config_file_only()?;
-            self.push_permanent_rules_overlay()?;
-            // The core's decide cached this decision in its ask session map.
-            // The permanent rule shadows the cache while it exists, but after
-            // the rule is deleted the orphaned entry would silently re-apply
-            // the old decision instead of re-asking. Clear it now so deleting
-            // a remembered rule re-triggers ask.
-            if let Some(clash) = self.lifecycle.clash_api() {
-                if let Err(e) = clash.forget_ask_session_keys(std::slice::from_ref(&path)) {
-                    crate::clog!("Failed to forget ask session key after remember: {e:?}");
-                }
-            }
-        } else {
-            // ── Session rule (volatile, dies on core reload/restart) ───────
-            let rule_exists = self
-                .profile
-                .session_rules
-                .iter()
-                .any(|r| r.kind == kind && r.value == value && r.outbound == outbound);
-            if rule_exists {
-                return Ok(());
-            }
-
-            const SESSION_ID_BASE: u64 = 8_000_000_000_000_000;
-            let next_id = self
-                .profile
-                .session_rules
-                .iter()
-                .map(|r| r.id)
-                .min()
-                .unwrap_or(SESSION_ID_BASE)
-                .saturating_sub(1);
-
-            let new_rule = crate::core::dto::TempRule {
-                id: next_id,
-                kind,
-                value,
-                outbound: if outbound.is_empty() {
-                    "direct".to_string()
-                } else {
-                    outbound
-                },
-                comment: "Ask session".to_string(),
-                rule_set: None,
-                orphaned: false,
-                expires_at: 0,
-                enabled: true,
-                session: true,
-                // group_key = process_path when groupBy="process" (default).
-                // Used to invalidate the core's ask session cache on
-                // delete/edit so the next connection re-triggers ask.
-                ask_group_key: Some(path.clone()),
-            };
-
-            self.profile.session_rules.insert(0, new_rule);
-            self.push_temp_rules_overlay()?;
-        }
         Ok(())
     }
 
@@ -1940,6 +1780,39 @@ impl CoreManager {
         self.db
             .query_traffic_analytics(since_ts, proxy_only)
             .map_err(Into::into)
+    }
+
+    /// Usage bars and top apps for Home.
+    pub fn usage(
+        &self,
+        since_ts: i64,
+        bucket_secs: i64,
+    ) -> Result<crate::core::dto::UsageReport, crate::error::CommandError> {
+        self.db
+            .query_usage(since_ts, bucket_secs)
+            .map_err(Into::into)
+    }
+
+    /// Where usage is stored, for reads that must not hold up the core.
+    pub fn db_path(&self) -> std::path::PathBuf {
+        self.db.path().to_path_buf()
+    }
+
+    /// What every app used, for Activity.
+    pub fn app_usage(
+        &self,
+        since_ts: i64,
+    ) -> Result<Vec<crate::core::dto::AppUsage>, crate::error::CommandError> {
+        self.db.query_app_usage(since_ts).map_err(Into::into)
+    }
+
+    /// The addresses one app used most.
+    pub fn app_sites(
+        &self,
+        app: &str,
+        since_ts: i64,
+    ) -> Result<Vec<crate::core::dto::TrafficTopEntry>, crate::error::CommandError> {
+        self.db.query_app_sites(app, since_ts).map_err(Into::into)
     }
 
     /// Direct-vs-proxy totals for the summary card.
@@ -2004,45 +1877,6 @@ impl CoreManager {
         used.insert(DEFAULT_PROFILE_ID.to_string());
         allocate_named_tag("profile", name_hint, &mut used)
     }
-}
-
-fn process_rule_kind_value(
-    path: &str,
-    bundle: Option<&str>,
-) -> (crate::core::dto::RuleType, String) {
-    // macOS .app helpers: PROCESS-PATH-REGEX on bundle prefix
-    if let Some(b) = bundle.filter(|s| s.contains(".app")) {
-        let escaped = regex_escape(b.trim_end_matches('/'));
-        return (
-            crate::core::dto::RuleType::ProcessPathRegex,
-            format!("^{escaped}/"),
-        );
-    }
-    if path.contains(".app/") {
-        if let Some(idx) = path.find(".app/") {
-            let bundle = &path[..=idx + 3]; // includes .app
-            let escaped = regex_escape(bundle);
-            return (
-                crate::core::dto::RuleType::ProcessPathRegex,
-                format!("^{escaped}/"),
-            );
-        }
-    }
-    (crate::core::dto::RuleType::ProcessPath, path.to_string())
-}
-
-fn regex_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '.' | '+' | '*' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '\\' | '^' | '$' => {
-                out.push('\\');
-                out.push(c);
-            }
-            _ => out.push(c),
-        }
-    }
-    out
 }
 
 /// Install the bundled core into App Data before it is ever granted setuid
@@ -2431,7 +2265,7 @@ mod tests {
             ("pub fn set_allow_lan(", "pub fn set_listen_port("),
             ("pub fn set_listen_port(", "pub fn set_log_level("),
             ("pub fn set_log_level(", "pub fn network_policies("),
-            ("pub fn set_connection_ask(", "/// Decide held unmatched"),
+            ("pub fn set_connection_ask(", "pub fn clash_api_client("),
         ] {
             let body = code.split(start).nth(1).unwrap().split(end).next().unwrap();
             assert!(

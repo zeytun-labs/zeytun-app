@@ -1,259 +1,99 @@
 <script lang="ts">
-  import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
-  import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import {
     Add01Icon,
-    Delete01Icon,
-    Download01Icon,
-    Edit03Icon,
-    UnfoldMoreIcon,
-    Upload01Icon,
+    ArrowDown02Icon,
+    ArrowUp02Icon,
+    Delete02Icon,
+    PencilEdit02Icon,
+    Tick02Icon,
   } from "@hugeicons/core-free-icons";
-
+  import * as DropdownMenu from "$lib/components/ui/dropdown-menu";
   import { profileStore } from "$lib/stores/profile.svelte";
-  import { useAsyncAction } from "$lib/composables/use-async-action.svelte";
-  import { cn, formatBytes } from "$lib/utils";
-  import { getProfileIcon } from "$lib/core/profile-icons";
-  import type { ProfileMeta } from "$lib/core/types";
-  import ProfileDialog, {
-    type ProfileDialogValues,
-  } from "./profile/profile-dialog.svelte";
-  import ProfileImportDialog from "./profile/profile-import-dialog.svelte";
-  import ProfileExportDialog from "./profile/profile-export-dialog.svelte";
-
-  let { compact = false }: { compact?: boolean } = $props();
-
-  const action = useAsyncAction();
-
-  // Dialog state
-  type DialogKind = "create" | "edit";
-  let dialogOpen = $state(false);
-  let dialogKind = $state<DialogKind>("create");
-  let editTarget = $state<ProfileMeta | null>(null);
-
-  // Import / Export state
-  let importOpen = $state(false);
-  let exportOpen = $state(false);
-  let exportTarget = $state<ProfileMeta | null>(null);
-
-  // Delete confirmation
-  let deleteOpen = $state(false);
-  let deleteTarget = $state<ProfileMeta | null>(null);
+  import Avatar from "./profile/avatar.svelte";
+  import { profileDialogs as dialogs, switchTo } from "./profile/dialogs.svelte";
 
   const active = $derived(profileStore.activeProfile);
   const profiles = $derived(profileStore.profiles);
-  const canDelete = $derived(profiles.length > 1);
-
-  async function switchTo(p: ProfileMeta) {
-    if (p.is_active) return;
-    await action.run(async () => {
-      await profileStore.switchProfile(p.id);
-    });
-  }
-
-  function openCreate() {
-    dialogKind = "create";
-    editTarget = null;
-    dialogOpen = true;
-  }
-
-  function openEdit(p: ProfileMeta) {
-    dialogKind = "edit";
-    editTarget = p;
-    dialogOpen = true;
-  }
-
-  async function saveProfile(values: ProfileDialogValues) {
-    if (dialogKind === "create") {
-      await action.run(async () => {
-        await profileStore.createProfile({
-          name: values.name,
-          icon: values.icon ?? null,
-        });
-        dialogOpen = false;
-      }, "Profile created.");
-    } else if (editTarget) {
-      const id = editTarget.id;
-      await action.run(async () => {
-        await profileStore.updateProfile({
-          id,
-          name: values.name,
-          icon: values.icon ?? null,
-        });
-        dialogOpen = false;
-      }, "Profile updated.");
-    }
-  }
-
-  function confirmDelete(p: ProfileMeta) {
-    deleteTarget = p;
-    deleteOpen = true;
-  }
-
-  async function doDelete() {
-    if (!deleteTarget) return;
-    const id = deleteTarget.id;
-    await action.run(async () => {
-      await profileStore.deleteProfile(id);
-      deleteOpen = false;
-      deleteTarget = null;
-    }, "Profile deleted.");
-  }
 </script>
 
-{#snippet profileAvatar(p: ProfileMeta | null, size: "sm" | "lg" = "lg")}
-  {@const icon = getProfileIcon(p?.icon)}
-  <div
-    class={cn(
-      "bg-muted border flex shrink-0 items-center justify-center font-medium overflow-hidden rounded-full",
-      size === "lg" ? "size-8 text-xs" : "size-6 text-[10px]",
-    )}
-  >
-    {#key p?.icon}
-      {#if icon}
-        <HugeiconsIcon {icon} class={size === "lg" ? "size-4" : "size-3"} />
-      {:else}
-        <p class="translate-y-[0.1em]">
-          {(p?.name ?? "?").charAt(0).toUpperCase()}
-        </p>
-      {/if}
-    {/key}
-  </div>
-{/snippet}
-
-<DropdownMenu.Root>
+<DropdownMenu.Root onOpenChange={(open) => open && void dialogs.loadCounts()}>
   <DropdownMenu.Trigger>
     {#snippet child({ props })}
       <button
         {...props}
         type="button"
-        class={cn(
-          "flex items-center gap-2 rounded-full text-start outline-none transition-colors",
-          "data-[state=open]:bg-accent data-[state=open]:text-accent-foreground",
-          "focus-visible:ring-2 focus-visible:ring-ring",
-          compact
-            ? "size-11 justify-center border border-border/40 bg-card/85 shadow-lg backdrop-blur-xl hover:bg-accent"
-            : "h-fit w-full rounded-2xl border bg-card py-2 px-3",
-        )}
+        aria-label={`Profiles, now ${active?.name ?? "none"}`}
+        title={active?.name}
+        class="bg-card hover:bg-muted aria-expanded:bg-muted focus-visible:ring-ring flex size-10 items-center justify-center rounded-full border transition-colors outline-none focus-visible:ring-2"
       >
-        {@render profileAvatar(active, "lg")}
+        <Avatar name={active?.name ?? "?"} icon={active?.icon} />
       </button>
     {/snippet}
   </DropdownMenu.Trigger>
   <DropdownMenu.Content
-    class="min-w-56 w-(--bits-dropdown-menu-anchor-width)"
+    class="bg-card border-border flex w-80 flex-col rounded-[28px] p-3 before:hidden"
     side="right"
     align="end"
     sideOffset={16}
+    collisionPadding={20}
   >
-        <DropdownMenu.Group>
-          <DropdownMenu.Item>
-            {@render profileAvatar(active)}
-            <div
-              class="grid flex-1 min-w-0 text-start text-sm leading-tight gap-1"
-            >
-              <div class="flex items-center justify-between gap-2">
-                <span class="truncate font-medium">
-                  {active?.name ?? "No profile"}
-                </span>
-              </div>
-              <div
-                class="text-muted-foreground flex items-center justify-between text-xs truncate mt-px"
-              >
-                {active ? "Active Profile" : ""}
-              </div>
-            </div>
-          </DropdownMenu.Item>
-        </DropdownMenu.Group>
-
-        <DropdownMenu.Separator />
-
-        <!-- Profile list: click to switch -->
-        <DropdownMenu.Group>
-          {#each profiles.filter((p) => !p.is_active) as p (p.id)}
-            <DropdownMenu.Item onclick={() => switchTo(p)}>
-              {@render profileAvatar(p, "sm")}
-              <span class="truncate">{p.name}</span>
-            </DropdownMenu.Item>
-          {/each}
-        </DropdownMenu.Group>
-
-        <DropdownMenu.Separator />
-        <DropdownMenu.Group>
-          <DropdownMenu.Item onclick={openCreate}>
-            <HugeiconsIcon icon={Add01Icon} />
-            Create new Profile
-          </DropdownMenu.Item>
-          <DropdownMenu.Item onclick={() => (importOpen = true)}>
-            <HugeiconsIcon icon={Upload01Icon} />
-            Import Profile
-          </DropdownMenu.Item>
-        </DropdownMenu.Group>
-
-        {#if active}
-          <DropdownMenu.Separator />
-          <DropdownMenu.Group>
-            <DropdownMenu.Item
-              onclick={() => {
-                exportTarget = active;
-                exportOpen = true;
-              }}
-            >
-              <HugeiconsIcon icon={Download01Icon} />
-              Export Profile
-            </DropdownMenu.Item>
-            <DropdownMenu.Item onclick={() => openEdit(active)}>
-              <HugeiconsIcon icon={Edit03Icon} />
-              Edit
-            </DropdownMenu.Item>
-          </DropdownMenu.Group>
-
-          <DropdownMenu.Separator />
-          <DropdownMenu.Group>
-            <DropdownMenu.Item
-              variant="destructive"
-              disabled={!canDelete}
-              onclick={() => confirmDelete(active)}
-            >
-              <HugeiconsIcon icon={Delete01Icon} />
-              Delete
-            </DropdownMenu.Item>
-          </DropdownMenu.Group>
-        {/if}
+    <div class="shrink-0 px-3 pt-1.5 pb-3">
+      <div class="text-[15px] font-semibold">Profiles</div>
+      <p class="text-muted-foreground mt-0.5 text-xs leading-4">
+        Each profile has its own servers, rules and subscriptions.
+      </p>
+    </div>
+    <DropdownMenu.RadioGroup
+      value={active?.id ?? ""}
+      class="thin-scroll -me-2 max-h-60 shrink-0"
+      aria-label="Profiles"
+    >
+      {#each profiles as profile (profile.id)}
+        <DropdownMenu.Item
+          role="menuitemradio"
+          aria-checked={profile.is_active}
+          class="h-14 gap-3 {profile.is_active ? 'bg-muted' : ''}"
+          onSelect={() => !profile.is_active && void switchTo(profile.id)}
+        >
+          <span class="flex size-8 shrink-0 items-center justify-center rounded-xl {profile.is_active ? '' : 'bg-muted'}">
+            <Avatar name={profile.name} icon={profile.icon} />
+          </span>
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-[13px]">{profile.name}</span>
+            <span class="text-muted-foreground block h-4 text-xs font-normal">{dialogs.hint(profile.id)}</span>
+          </span>
+          {#if profile.is_active}<HugeiconsIcon icon={Tick02Icon} />{/if}
+        </DropdownMenu.Item>
+      {/each}
+    </DropdownMenu.RadioGroup>
+    <DropdownMenu.Separator class="mx-0 my-1.5" />
+    <DropdownMenu.Item class="h-9.5 text-[13px]" onSelect={() => dialogs.show({ kind: "new" })}>
+      <HugeiconsIcon icon={Add01Icon} />
+      New profile
+    </DropdownMenu.Item>
+    <DropdownMenu.Item class="h-9.5 text-[13px]" onSelect={() => dialogs.show({ kind: "import" })}>
+      <HugeiconsIcon icon={ArrowDown02Icon} />
+      Import from a file
+    </DropdownMenu.Item>
+    {#if active}
+      <DropdownMenu.Item class="h-9.5 text-[13px]" onSelect={() => dialogs.show({ kind: "export", id: active.id })}>
+        <HugeiconsIcon icon={ArrowUp02Icon} />
+        <span class="truncate">Export {active.name}</span>
+      </DropdownMenu.Item>
+      <DropdownMenu.Item class="h-9.5 text-[13px]" onSelect={() => dialogs.show({ kind: "edit", id: active.id })}>
+        <HugeiconsIcon icon={PencilEdit02Icon} />
+        Change name or icon
+      </DropdownMenu.Item>
+      <DropdownMenu.Item
+        variant="destructive"
+        class="h-9.5 text-[13px]"
+        disabled={profiles.length < 2}
+        onSelect={() => dialogs.show({ kind: "delete", id: active.id })}
+      >
+        <HugeiconsIcon icon={Delete02Icon} />
+        <span class="truncate">Delete {active.name}</span>
+      </DropdownMenu.Item>
+    {/if}
   </DropdownMenu.Content>
 </DropdownMenu.Root>
-
-<ProfileDialog
-  bind:open={dialogOpen}
-  mode={dialogKind}
-  initialName={dialogKind === "edit" ? (editTarget?.name ?? "") : ""}
-  initialIcon={dialogKind === "edit" ? (editTarget?.icon ?? null) : null}
-  saving={action.saving}
-  onSave={saveProfile}
-/>
-
-<ProfileImportDialog bind:open={importOpen} />
-
-<ProfileExportDialog bind:open={exportOpen} profile={exportTarget} />
-
-<AlertDialog.Root bind:open={deleteOpen}>
-  <AlertDialog.Content>
-    <AlertDialog.Header>
-      <AlertDialog.Title>Delete profile?</AlertDialog.Title>
-      <AlertDialog.Description>
-        This permanently removes "{deleteTarget?.name}" and all its proxies,
-        policies, and rules. This cannot be undone.
-      </AlertDialog.Description>
-    </AlertDialog.Header>
-    <AlertDialog.Footer>
-      <AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-      <AlertDialog.Action
-        onclick={doDelete}
-        class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-      >
-        Delete
-      </AlertDialog.Action>
-    </AlertDialog.Footer>
-  </AlertDialog.Content>
-</AlertDialog.Root>

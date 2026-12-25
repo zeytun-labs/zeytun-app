@@ -1,60 +1,35 @@
-// Pure validators & parsers for settings fields — no Svelte/state here, unit-testable.
+// Checks for what people type in Settings. No Svelte here, so tests are easy.
 
-export type ConnectivityField =
-  | "internetTestUrl"
-  | "proxyTestUrl"
-  | "networkConfigUrl"
-  | "stunServer";
+export type AddressField = "internetTestUrl" | "proxyTestUrl" | "networkConfigUrl" | "stunServer";
 
-export type ConnectivityValues = Record<ConnectivityField, string>;
-
-/** Every field that can carry an inline error in the settings dialog. */
-export type SettingsField = ConnectivityField | "listenPort";
-
+/** A web address, with or without http:// in front. */
 export function isValidUrl(value: string): boolean {
-  if (!value.trim()) return false;
-  // Allow bare hostnames (e.g. "google.com") and full URLs
+  const address = value.trim();
+  if (!address || (address.includes("://") && !/^https?:\/\//i.test(address))) return false;
   try {
-    new URL(value.startsWith("http") ? value : `https://${value}`);
+    new URL(address.includes("://") ? address : `https://${address}`);
     return true;
   } catch {
     return false;
   }
 }
 
+/** `name:port` */
 export function isValidStunServer(value: string): boolean {
-  if (!value.trim()) return false;
-  // host:port format
-  const match = value.match(/^([a-zA-Z0-9._-]+):(\d+)$/);
-  if (!match) return false;
-  const port = parseInt(match[2], 10);
-  return port > 0 && port <= 65535;
+  const match = value.trim().match(/^[a-zA-Z0-9._-]+:(\d+)$/);
+  return match !== null && isValidListenPort(match[1]);
 }
 
 export function isValidListenPort(value: string): boolean {
-  const port = parseInt(value, 10);
-  return !isNaN(port) && port > 0 && port <= 65535;
+  if (!/^\d+$/.test(value.trim())) return false;
+  const port = Number(value);
+  return port > 0 && port <= 65535;
 }
 
-export function validateConnectivity(
-  values: ConnectivityValues,
-): Partial<Record<ConnectivityField, string>> {
-  const errors: Partial<Record<ConnectivityField, string>> = {};
-
-  if (!isValidUrl(values.internetTestUrl)) {
-    errors.internetTestUrl = "Enter a valid URL";
+/** What is wrong with a test address, or nothing when it can be used. */
+export function addressProblem(field: AddressField, value: string): string | null {
+  if (field === "stunServer") {
+    return isValidStunServer(value) ? null : "Write it like stun.example.com:3478";
   }
-  if (!isValidUrl(values.proxyTestUrl)) {
-    errors.proxyTestUrl = "Enter a valid URL";
-  }
-  if (!isValidUrl(values.networkConfigUrl)) {
-    errors.networkConfigUrl = "Enter a valid URL";
-  }
-  if (!isValidStunServer(values.stunServer)) {
-    errors.stunServer = "Enter host:port (e.g. stun.example.com:3478)";
-  }
-
-  return errors;
+  return isValidUrl(value) ? null : "Write it like https://example.com";
 }
-
-/** One non-empty address per line. */

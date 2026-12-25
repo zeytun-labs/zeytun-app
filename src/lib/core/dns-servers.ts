@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { DnsConfig, DnsServer } from "./types";
+import type { DnsServer } from "./types";
 import { FOLLOW_MODE_DETOUR } from "./dns-policy";
 
 export const DNS_PROTOCOLS = ["DoH", "DoT", "TCP", "UDP", "QUIC"] as const;
@@ -13,17 +13,6 @@ export function dnsDetourExists(
   return !detour || detour === FOLLOW_MODE_DETOUR || detour.toLowerCase() === "direct" ||
     outbounds.policies.some((policy) => policy.tag === detour) ||
     outbounds.proxies.some((proxy) => proxy.tag === detour);
-}
-
-export function dnsRuleTargetExists(target: string, servers: DnsServer[]): boolean {
-  return target === "block" || target === LOCAL_DNS_SERVER_TAG ||
-    servers.some((server) => server.tag === target);
-}
-
-export function dnsRuleTargetLabel(target: string, servers: DnsServer[]): string {
-  if (target === "block") return "Block";
-  if (target === LOCAL_DNS_SERVER_TAG) return "Local (System)";
-  return servers.find((server) => server.tag === target)?.name || `${target} (missing DNS server)`;
 }
 
 const prefixes: Record<DnsProtocol, string> = {
@@ -147,7 +136,7 @@ export function upsertDnsServer(
   const address = normalizeDnsServerAddress(draft.address, draft.protocol);
   const index = servers.findIndex((server) => server.tag === tag);
   if (editing && index === -1) {
-    throw new Error("This DNS server no longer exists. Close the dialog and try again.");
+    throw new Error("This DNS server no longer exists.");
   }
   if (!editing && index !== -1) {
     throw new Error("A DNS server with this identifier already exists.");
@@ -162,14 +151,4 @@ export function upsertDnsServer(
   return editing
     ? servers.map((current) => current.tag === tag ? server : current)
     : [...servers, server];
-}
-
-export function dnsServerDeleteError(dns: DnsConfig, tag: string): string | null {
-  const references = (dns.rules ?? []).filter((rule) => rule.target === tag).length;
-  const uses: string[] = [];
-  if (dns.final_server === tag) uses.push("the final DNS resolver");
-  if (references > 0) uses.push(`${references} DNS rule${references === 1 ? "" : "s"} (including disabled rules)`);
-  return uses.length > 0
-    ? `This server is used by ${uses.join(" and ")}. Choose another resolver for these references before deleting it.`
-    : null;
 }

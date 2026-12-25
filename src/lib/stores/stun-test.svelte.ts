@@ -16,6 +16,8 @@ const WATCHDOG_MS = 30_000;
 class StunTestStore {
   testState = $state<TestState>("Idle");
   testProgress = $state<StunTestProgressEvent | null>(null);
+  /** The server the shown test asked. */
+  server = $state("");
 
   #generation = 0;
   #unlisten: UnlistenFn | null = null;
@@ -64,6 +66,7 @@ class StunTestStore {
     const generation = ++this.#generation;
     this.testState = "Testing";
     this.testProgress = null;
+    this.server = server;
 
     try {
       this.#setupPromise ??= this.#setupListener(generation);
@@ -83,7 +86,7 @@ class StunTestStore {
             natMapping: 0,
             natFiltering: 0,
             isFinal: true,
-            error: "STUN test timed out",
+            error: "The test took too long",
             natTypeSupported: false,
           };
         }

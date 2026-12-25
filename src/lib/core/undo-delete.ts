@@ -60,8 +60,8 @@ export function describeDeleteChanges(changes: readonly DeletePlanItem[]): strin
   const deleted = changes.filter((c) => c.action.type === "delete").map((c) => c.owner_label);
   const removed = changes.filter((c) => c.action.type === "remove").map((c) => c.owner_label);
   const parts = [
-    rules && `${plural(rules, "rule")} now ${rules === 1 ? "uses" : "use"} Global Proxy`,
-    others && `${plural(others, "rule set")} now ${others === 1 ? "uses" : "use"} Global Proxy`,
+    rules && `${plural(rules, "rule")} now ${rules === 1 ? "uses" : "use"} Main group`,
+    others && `${plural(others, "rule set")} now ${others === 1 ? "uses" : "use"} Main group`,
     deleted.length && `Also deleted: ${deleted.join(", ")}`,
     removed.length && `Removed from: ${removed.join(", ")}`,
   ].filter(Boolean);

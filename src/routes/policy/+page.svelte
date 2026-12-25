@@ -1,664 +1,291 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { readText } from "@tauri-apps/plugin-clipboard-manager";
+  import { page } from "$app/state";
+  import { HugeiconsIcon } from "@hugeicons/svelte";
   import {
-    coreProxyImportLink,
-    coreProxyCreate,
-    coreSetMode,
-    coreUpdateProxy,
-    coreDeleteProxy,
-    coreCreatePolicy,
-    coreUpdatePolicy,
-    coreDeletePolicy,
-    coreDeleteUndo,
-    coreSelectPolicyMember,
-  } from "$lib/core/api";
-  import type {
-    OutboundDeleteOutcome,
-    OutboundMode,
-    Proxy,
-    ProxyPolicy,
-    ProxyPolicyType,
-    ProxyServerConfig,
-  } from "$lib/core/types";
-  import { DEFAULT_POLICY_TAG } from "$lib/core/constants";
-
-  import { profileStore } from "$lib/stores/profile.svelte";
-  import { latencyStore } from "$lib/stores/latency.svelte";
-  import { subscriptionsStore } from "$lib/stores/subscriptions.svelte";
-  import { useAsyncAction } from "$lib/composables/use-async-action.svelte";
-  import { toast } from "svelte-sonner";
-  import { offerUndo } from "$lib/undo";
-  import { describeDeleteChanges } from "$lib/core/undo-delete";
-
+    Add01Icon,
+    DashboardSpeed02Icon,
+    InformationCircleIcon,
+    ReloadIcon,
+    Search01Icon,
+  } from "@hugeicons/core-free-icons";
+  import HomeCard from "$lib/components/home/home-card.svelte";
+  import RestartBar from "$lib/components/restart-bar.svelte";
+  import AddServer from "$lib/components/servers/add-server.svelte";
+  import GroupForm from "$lib/components/servers/group-form.svelte";
+  import GroupPanel from "$lib/components/servers/group-panel.svelte";
+  import GroupsTab from "$lib/components/servers/groups-tab.svelte";
+  import RowMenu from "$lib/components/servers/row-menu.svelte";
+  import ServerForm from "$lib/components/servers/server-form.svelte";
+  import ServerPanel from "$lib/components/servers/server-panel.svelte";
+  import ServersTab from "$lib/components/servers/servers-tab.svelte";
+  import SharePanel from "$lib/components/servers/share-panel.svelte";
+  import SubscriptionChanges from "$lib/components/servers/subscription-changes.svelte";
+  import SubscriptionDelete from "$lib/components/servers/subscription-delete.svelte";
+  import SubscriptionForm from "$lib/components/servers/subscription-form.svelte";
+  import SubscriptionPanel from "$lib/components/servers/subscription-panel.svelte";
+  import SubscriptionsTab from "$lib/components/servers/subscriptions-tab.svelte";
+  import {
+    serversView as view,
+    type Panel,
+    type ServersTab as Tab,
+  } from "$lib/components/servers/view.svelte";
+  import { Button } from "$lib/components/ui/button";
+  import { Spinner } from "$lib/components/ui/spinner";
   import * as Tabs from "$lib/components/ui/tabs";
-  import PolicyHeader from "$lib/components/policy/policy-header.svelte";
-  import OutboundModeTabs from "$lib/components/policy/outbound-mode.svelte";
-  import PolicyGrid from "$lib/components/policy/policy-grid.svelte";
-  import ProxyGrid from "$lib/components/policy/proxy-grid.svelte";
-  import ProxySheet from "$lib/components/policy/proxy-sheet.svelte";
-  import PolicySheet from "$lib/components/policy/policy-sheet.svelte";
-  import ProxyChainSheet from "$lib/components/policy/proxy-chain-sheet.svelte";
-  import SubscriptionList from "$lib/components/policy/subscription-list.svelte";
-  import SubscriptionSheet from "$lib/components/policy/subscription-sheet.svelte";
-  import type { SubscriptionSource, SubscriptionSettings } from "$lib/core/types";
-  import { Skeleton } from "$lib/components/ui/skeleton/index.js";
-  import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
-  import Spinner from "$lib/components/ui/spinner/spinner.svelte";
+  import { useLivePicks } from "$lib/composables/use-live-picks.svelte";
+  import { coreProxyCreate, coreUpdateProxy } from "$lib/core/api";
+  import { DEFAULT_POLICY_TAG } from "$lib/core/constants";
+  import { currentServer } from "$lib/core/current-server";
+  import { readPasted } from "$lib/core/server-view";
+  import type { ProxyServerConfig } from "$lib/core/types";
+  import { latencyStore } from "$lib/stores/latency.svelte";
+  import { profileStore } from "$lib/stores/profile.svelte";
+  import { subscriptionsStore } from "$lib/stores/subscriptions.svelte";
+  import { appToast } from "$lib/toast";
 
-  // Dialogs
-  type DialogKind =
-    | "proxy"
-    | "edit"
-    | "policy"
-    | "edit-policy"
-    | "chain"
-    | "edit-chain";
-  let dialogOpen = $state(false);
-  let dialogKind = $state<DialogKind>("proxy");
-  let activeProxy = $state<Proxy | null>(null);
-  let activePolicy = $state<ProxyPolicy | null>(null);
+  const picks = useLivePicks();
+  let query = $state("");
 
-  // Main page tab: "proxies" (default) or "subscriptions"
-  let currentTab = $state<"proxies" | "subscriptions">("proxies");
-
-  // Subscription sheet state
-  let subscriptionSheetOpen = $state(false);
-  let subscriptionSheetMode = $state<"create" | "edit">("create");
-  let activeSubscriptionSource = $state<SubscriptionSource | null>(null);
-
-  // Proxy-delete confirmation. The backend does the real rule check and repoints
-  // any dependent rules to Direct (Option A); the dialog message is generic.
-  let deleteProxyOpen = $state(false);
-  let proxyToDelete = $state<Proxy | null>(null);
-
-  const action = useAsyncAction();
-
-  // --- Derived ---
-  const activeProfile = $derived(profileStore.activeProfile);
-  const visibleProxies = $derived(profileStore.proxies);
-  const proxySections = $derived.by(() => {
-    type ProxySection = {
-      id: string;
-      title: string;
-      kind: "subscription" | "manual";
-      proxies: Proxy[];
-    };
-
-    const sources = subscriptionsStore.sources;
-    const sections: ProxySection[] = sources.map((source) => ({
-      id: source.id,
-      title: source.settings.name,
-      kind: "subscription",
-      proxies: visibleProxies.filter(
-        (proxy) => proxy.origin === "subscription" && proxy.source_id === source.id,
-      ),
-    }));
-    const otherSubscriptionProxies = visibleProxies.filter(
-      (proxy) =>
-        proxy.origin === "subscription" &&
-        !sources.some((source) => source.id === proxy.source_id),
-    );
-
-    if (otherSubscriptionProxies.length > 0) {
-      sections.push({
-        id: "other-subscriptions",
-        title: "Other subscriptions",
-        kind: "subscription",
-        proxies: otherSubscriptionProxies,
-      });
-    }
-
-    const manualProxies = visibleProxies.filter((proxy) => proxy.origin === "manual");
-    if (manualProxies.length > 0 || sections.length === 0) {
-      sections.push({
-        id: "manual",
-        title: "Manual proxies",
-        kind: "manual",
-        proxies: manualProxies,
-      });
-    }
-
-    return sections;
-  });
-  const canSelectProxy = $derived(profileStore.outboundMode === "global" || profileStore.outboundMode === "rule");
-
-  // --- Lifecycle ---
-  onMount(async () => {
-    await action.run(async () => {
-      await profileStore.load();
-      await latencyStore.fetchLatenciesOnLoad();
-      await subscriptionsStore.load();
-    });
+  onMount(() => {
+    // Forms are not kept when you leave the page; the tab is.
+    const wanted = page.url.searchParams.get("tab");
+    const add = page.url.searchParams.get("add");
+    if (add !== null) view.open("servers", { kind: add === "hand" ? "server-new" : "server-add" });
+    else view.open(wanted === "subscriptions" ? "subscriptions" : view.tab);
+    void (async () => {
+      try {
+        await profileStore.load();
+        await Promise.all([latencyStore.fetchLatenciesOnLoad(), subscriptionsStore.load()]);
+      } catch (error) {
+        appToast.error(error, { title: "Couldn't load your servers" });
+      }
+    })();
   });
 
   $effect(() => {
     const id = profileStore.activeProfileId;
-    if (id && id !== subscriptionsStore.activeProfileId) {
-      void subscriptionsStore.load(id);
-    }
+    if (id && id !== subscriptionsStore.activeProfileId) void subscriptionsStore.load(id);
   });
 
-  // --- Actions ---
-  async function selectOutboundMode(mode: OutboundMode) {
-    await action.run(async () => {
-      await coreSetMode(mode);
-      await profileStore.refresh();
-    });
-  }
+  /** The server traffic leaves through right now. */
+  const used = $derived(currentServer(profileStore.profile, picks.live)?.proxy?.tag);
+  const proxyOf = (tag: string) => profileStore.proxies.find((p) => p.tag === tag);
+  const policyOf = (tag: string) => profileStore.profile?.policies.find((p) => p.tag === tag);
+  const sourceOf = (id: string) => subscriptionsStore.sources.find((s) => s.id === id);
 
-  async function selectPolicyMemberAction(
-    policyTag: string,
-    memberTag: string,
-  ) {
-    await action.run(async () => {
-      await coreSelectPolicyMember(policyTag, memberTag);
-      await profileStore.refresh();
-    });
-  }
-
-  function selectProxy(proxyTag: string) {
-    selectPolicyMemberAction(DEFAULT_POLICY_TAG, proxyTag);
-  }
-
-  function selectPolicy(policyTag: string) {
-    const p = profileStore.profile?.policies.find(
-      (x) => x.tag === DEFAULT_POLICY_TAG,
-    );
-    const memberTag =
-      policyTag === DEFAULT_POLICY_TAG
-        ? (p?.selected_member_tag ?? DEFAULT_POLICY_TAG)
-        : policyTag;
-    selectPolicyMemberAction(DEFAULT_POLICY_TAG, memberTag);
-  }
-
-  function handleProxyClick(proxy: Proxy) {
-    if (canSelectProxy && proxy.enabled) {
-      selectProxy(proxy.tag);
+  function firstOf(tab: Tab): Panel | null {
+    if (tab === "groups") return { kind: "group", tag: DEFAULT_POLICY_TAG };
+    if (tab === "subscriptions") {
+      const id = subscriptionsStore.sources[0]?.id;
+      return id ? { kind: "subscription", id } : null;
     }
+    const servers = profileStore.proxies.filter((p) => p.protocol !== "chain");
+    const first =
+      servers.find((p) => p.tag === used) ??
+      servers.find((p) => !view.filter || p.source_id === view.filter) ??
+      servers[0];
+    return first ? { kind: "server", tag: first.tag } : null;
   }
 
-  function handlePolicyClick(policy: ProxyPolicy) {
-    if (canSelectProxy) {
-      selectPolicy(policy.tag);
-    }
+  /** What was opened may be gone by now: deleted, or another profile. */
+  function stillThere(panel: Panel): boolean {
+    if ("tag" in panel) return !!(proxyOf(panel.tag) ?? policyOf(panel.tag));
+    if ("id" in panel) return !!sourceOf(panel.id);
+    return true;
+  }
+  const panel = $derived(view.panel && stillThere(view.panel) ? view.panel : firstOf(view.tab));
+  const selected = $derived(!panel ? null : "tag" in panel ? panel.tag : "id" in panel ? panel.id : null);
+
+  function add() {
+    view.panel =
+      view.tab === "groups"
+        ? { kind: "group-new" }
+        : view.tab === "subscriptions"
+          ? { kind: "subscription-add" }
+          : { kind: "server-add" };
   }
 
-  function deriveSubscriptionName(urlStr: string): string {
-    try {
-      const parsed = new URL(urlStr);
-      if (parsed.hash && parsed.hash.length > 1) {
-        const decoded = decodeURIComponent(parsed.hash.slice(1)).trim();
-        if (decoded) return decoded;
-      }
-      if (parsed.hostname) {
-        return parsed.hostname;
-      }
-    } catch {}
-    return "Subscription";
-  }
-
-  async function importSubscriptionFromClipboard(providedText?: string) {
-    await action.run(async () => {
-      const text =
-        typeof providedText === "string" ? providedText : await readText();
-      const urls = text
-        .split("\n")
-        .map((l) => l.trim())
-        .filter((l) => l.startsWith("http://") || l.startsWith("https://"));
-
-      if (urls.length === 0) {
-        throw new Error(
-          "No subscription URLs found in clipboard. (Must start with http:// or https://)",
-        );
-      }
-
-      let addedCount = 0;
-      for (const url of urls) {
-        try {
-          const name = deriveSubscriptionName(url);
-          const created = await subscriptionsStore.create({
-            name,
-            url,
-            enabled: true,
-            auto_update: true,
-            update_interval_hours: 24,
-          });
-          addedCount++;
-          void subscriptionsStore.refresh(created.id).catch(() => {});
-        } catch (e: any) {
-          console.error("Failed to import subscription:", e);
-        }
-      }
-
-      if (addedCount === 0) {
-        throw new Error("Failed to add subscription source.");
-      }
-    }, "Subscription imported from clipboard.");
-  }
-
-  async function importFromClipboard(providedText?: string) {
-    if (currentTab === "subscriptions") {
-      await importSubscriptionFromClipboard(providedText);
+  function handlePaste(event: ClipboardEvent) {
+    const target = event.target as HTMLElement;
+    if (target.closest?.("input, textarea, [contenteditable]")) return;
+    const text = event.clipboardData?.getData("text/plain").trim();
+    if (!text) return;
+    event.preventDefault();
+    const { items } = readPasted(text);
+    if (items.length === 0) {
+      appToast.warning("There is no server or subscription link in what you pasted");
       return;
     }
+    view.open("servers", { kind: "server-add", text });
+  }
 
-    await action.run(async () => {
-      const text =
-        typeof providedText === "string" ? providedText : await readText();
-      const links = text
-        .split("\n")
-        .map((l) => l.trim())
-        .filter((l) => l.includes("://"));
-      if (links.length === 0)
-        throw new Error("No proxy links found in clipboard.");
-
-      for (const link of links) {
-        try {
-          await coreProxyImportLink(link);
-        } catch {
-          /* ignore individual failures */
-        }
-      }
+  async function saveServer(config: ProxyServerConfig, title: string) {
+    const editing = panel?.kind === "server-edit" ? panel.tag : null;
+    let tag = editing ?? "";
+    const saved = await view.run("Couldn't save the server", async () => {
+      if (editing) await coreUpdateProxy({ tag: editing, title: title || undefined, config });
+      else tag = (await coreProxyCreate({ title: title || "New server", config })).tag;
       await profileStore.refresh();
-      profileStore.pendingRestart = true;
-    }, "Proxies imported from clipboard.");
-  }
-
-  function handlePaste(e: ClipboardEvent) {
-    // Ignore if typing in an input
-    if (
-      e.target instanceof HTMLInputElement ||
-      e.target instanceof HTMLTextAreaElement ||
-      (e.target as HTMLElement).isContentEditable
-    ) {
-      return;
-    }
-
-    const text = e.clipboardData?.getData("text/plain");
-    if (text) {
-      e.preventDefault();
-      importFromClipboard(text);
+    });
+    if (saved) {
+      if (!editing) view.filter = null;
+      view.panel = { kind: "server", tag };
     }
   }
 
-  // --- Delete actions ---
-  // The backend resolves everything that used the deleted outbound and says what
-  // it changed; the toast repeats that and offers Undo.
-  function offerOutboundUndo(name: string, outcome: OutboundDeleteOutcome) {
-    offerUndo({
-      what: `"${name}"`,
-      description: describeDeleteChanges(outcome.changes),
-      undo: async () => {
-        await coreDeleteUndo(outcome.undo_token);
-        await profileStore.refresh();
-        profileStore.pendingRestart = true;
-      },
-    });
-  }
-
-  function requestDeleteProxy(proxy: Proxy) {
-    proxyToDelete = proxy;
-    deleteProxyOpen = true;
-  }
-
-  async function confirmDeleteProxy() {
-    if (!proxyToDelete) return;
-    const { tag, title } = proxyToDelete;
-    await action.run(async () => {
-      const outcome = await coreDeleteProxy(tag);
-      await profileStore.refresh();
-      profileStore.pendingRestart = true;
-      deleteProxyOpen = false;
-      proxyToDelete = null;
-      offerOutboundUndo(title, outcome);
-    });
-  }
-
-  async function deletePolicy(policy: ProxyPolicy) {
-    await action.run(async () => {
-      const outcome = await coreDeletePolicy(policy.tag);
-      await profileStore.refresh();
-      profileStore.pendingRestart = true;
-      offerOutboundUndo(policy.name || policy.tag, outcome);
-    });
-  }
-
-  // --- Dialog saving ---
-  async function saveProxy(config: ProxyServerConfig, title: string) {
-    if (dialogKind === "proxy" || dialogKind === "chain") {
-      await action.run(async () => {
-        await coreProxyCreate({
-          title: title || config.name || "New Proxy",
-          config,
-        });
-        await profileStore.refresh();
-        profileStore.pendingRestart = true;
-        dialogOpen = false;
-      });
-    } else if (dialogKind === "edit" || dialogKind === "edit-chain") {
-      if (!activeProxy) return;
-      const proxyId = activeProxy.tag;
-      await action.run(async () => {
-        await coreUpdateProxy({
-          tag: proxyId,
-          title: title || undefined,
-          config,
-        });
-        await profileStore.refresh();
-        profileStore.pendingRestart = true;
-        dialogOpen = false;
-      });
-    }
-  }
-
-  async function saveProxyChain(data: { name: string; proxies: string[] }) {
-    const config: ProxyServerConfig = {
-      tag: "", // backend allocates this
-      name: data.name,
-      address: "",
-      port: 0,
-      type: "chain",
-      proxies: data.proxies,
-    };
-    await saveProxy(config, data.name);
-  }
-
-  async function savePolicy(
-    name: string,
-    type: ProxyPolicyType,
-    members: string[],
-    strategy?: string | null,
-    tolerance_ms?: number | null,
-    weights?: number[] | null,
-  ) {
-    if (!name.trim()) return;
-    if (members.length === 0) {
-      toast.error("Please select at least one member for the policy.");
-      return;
-    }
-    if (dialogKind === "policy") {
-      await action.run(async () => {
-        await coreCreatePolicy({
-          name: name.trim(),
-          kind: type,
-          members,
-          selected_member_tag: type === "selector" ? members[0] : null,
-          tolerance_ms:
-            type === "balancer" || type === "urltest"
-              ? (tolerance_ms ?? null)
-              : null,
-          strategy:
-            type === "balancer" ? ((strategy as any) ?? "round-robin") : null,
-          weights:
-            type === "balancer" && strategy === "weighted"
-              ? (weights ?? null)
-              : null,
-        });
-        await profileStore.refresh();
-        profileStore.pendingRestart = true;
-        dialogOpen = false;
-      });
-    } else if (dialogKind === "edit-policy") {
-      if (!activePolicy) return;
-      await action.run(async () => {
-        await coreUpdatePolicy({
-          tag: activePolicy!.tag,
-          name: name.trim(),
-          kind: type,
-          members,
-          tolerance_ms: type === "balancer" ? (tolerance_ms ?? null) : null,
-          strategy:
-            type === "balancer" ? ((strategy as any) ?? "round-robin") : null,
-          weights:
-            type === "balancer" && strategy === "weighted"
-              ? (weights ?? null)
-              : null,
-        });
-        await profileStore.refresh();
-        profileStore.pendingRestart = true;
-        dialogOpen = false;
-      });
-    }
-  }
-
-  // --- Latency Tests ---
-  async function runUrlTestAll() {
-    await action.run(async () => {
-      const err = await latencyStore.runUrlTestAll(visibleProxies);
-      if (err) throw new Error(err);
-    });
-  }
-
-  async function runUrlTestSingle(proxy: Proxy) {
-    await action.run(async () => {
-      const err = await latencyStore.runUrlTestSingle(proxy);
-      if (err) throw new Error(err);
-    });
-  }
-
-  function openProxyDialog(
-    kind: "proxy" | "edit" | "chain" | "edit-chain",
-    proxy: Proxy | null = null,
-  ) {
-    dialogKind = kind;
-    activeProxy = proxy;
-    dialogOpen = true;
-  }
-
-  function openPolicyDialog(
-    kind: "policy" | "edit-policy",
-    policy: ProxyPolicy | null = null,
-  ) {
-    dialogKind = kind;
-    activePolicy = policy;
-    dialogOpen = true;
-  }
-
-  function openSubscriptionDialog(
-    mode: "create" | "edit",
-    source: SubscriptionSource | null = null,
-  ) {
-    subscriptionSheetMode = mode;
-    activeSubscriptionSource = source;
-    subscriptionSheetOpen = true;
-  }
-
-  async function handleSaveSubscription(settings: SubscriptionSettings) {
-    await action.run(async () => {
-      if (subscriptionSheetMode === "create") {
-        const created = await subscriptionsStore.create(settings);
-        toast.success("Subscription source added");
-        void subscriptionsStore.refresh(created.id).catch(() => {});
-      } else if (activeSubscriptionSource) {
-        await subscriptionsStore.update(activeSubscriptionSource.id, settings);
-        toast.success("Subscription source updated");
-      }
-    });
-  }
-
-  async function handleRefreshAllSubscriptions() {
-    try {
-      const results = await subscriptionsStore.refreshAll();
-      const failed = results.filter((r) => r.status === "failed");
-      const description = results.every((result) => result.status === "accepted" && result.summary && result.summary.proxies_added === 0 && result.summary.proxies_removed === 0)
-        ? "No proxy configuration changes."
-        : undefined;
-      if (failed.length > 0) {
-        toast.warning(`Refreshed with ${failed.length} failure(s)`, { description });
-      } else {
-        toast.success("All subscriptions refreshed", { description });
-      }
-    } catch (e: any) {
-      toast.error(`Refresh all failed: ${e?.message ?? e}`);
-    }
-  }
+  const TABS: { id: Tab; label: string; search: string }[] = [
+    { id: "groups", label: "Groups", search: "Search groups" },
+    { id: "servers", label: "Servers", search: "Search servers" },
+    { id: "subscriptions", label: "Subscriptions", search: "Search subscriptions" },
+  ];
 </script>
 
 <svelte:window onpaste={handlePaste} />
 
-<div class="flex flex-1 flex-col gap-6 pb-8">
-  <PolicyHeader
-    testingAll={latencyStore.testingAll}
-    isRunning={profileStore.isRunning}
-    onTestAll={runUrlTestAll}
-    onAddProxy={() => openProxyDialog("proxy")}
-    onAddPolicy={() => openPolicyDialog("policy")}
-    onAddProxyChain={() => openProxyDialog("chain")}
-    onAddSubscription={() => openSubscriptionDialog("create")}
-    onImportClipboard={importFromClipboard}
-    onRefreshAllSubscriptions={handleRefreshAllSubscriptions}
-    refreshingSubscriptions={subscriptionsStore.refreshingAll}
-    bind:currentTab
-  >
-    <OutboundModeTabs
-      mode={profileStore.outboundMode}
-      onSelectMode={selectOutboundMode}
-    />
-  </PolicyHeader>
-
-  {#if currentTab === "subscriptions"}
-    <div class="motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200">
-      <SubscriptionList
-        onEdit={(source) => openSubscriptionDialog("edit", source)}
-        onAdd={() => openSubscriptionDialog("create")}
-      />
-    </div>
-  {:else if profileStore.loading}
-    <div class="flex flex-col gap-6 w-full animate-in fade-in duration-500">
-      <div class="flex flex-col gap-3">
-        <Skeleton class="h-6 w-32" />
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
-          {#each Array(4) as _}
-            <div class="rounded-3xl border border-border/40 bg-card/40 p-4 flex flex-col justify-between h-24">
-              <div class="flex items-center justify-between">
-                <Skeleton class="h-4 w-28" />
-                <Skeleton class="size-5 rounded-md" />
-              </div>
-              <Skeleton class="h-3 w-16" />
-            </div>
-          {/each}
-        </div>
-      </div>
-      <div class="flex flex-col gap-3">
-        <Skeleton class="h-6 w-32" />
-        <div
-          class="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4"
+<div class="flex h-full min-h-0 gap-3" data-tauri-drag-region>
+  <HomeCard label="Servers" class="h-full min-h-0 flex-1 overflow-hidden">
+    <div class="flex shrink-0 flex-col gap-3.5 px-6 pt-5 pb-3" data-tauri-drag-region>
+      <div class="flex items-center justify-between gap-4" data-tauri-drag-region>
+        <h1 class="text-xl font-semibold tracking-tight">Servers</h1>
+        <Tabs.Root
+          value={view.tab}
+          onValueChange={(value) => {
+            query = "";
+            view.open(value as Tab);
+          }}
         >
-          {#each Array(4) as _}
-            <div class="rounded-3xl border border-border/40 bg-card/40 p-4 flex flex-col justify-between h-24">
-              <div class="flex items-center justify-between">
-                <Skeleton class="h-4 w-24" />
-                <Skeleton class="h-4 w-12 rounded-full" />
-              </div>
-              <Skeleton class="h-3 w-20" />
-            </div>
-          {/each}
-        </div>
+          <Tabs.List class="h-8.5!" aria-label="What to show">
+            {#each TABS as tab (tab.id)}
+              <Tabs.Trigger value={tab.id} class="px-3 text-xs">{tab.label}</Tabs.Trigger>
+            {/each}
+          </Tabs.List>
+        </Tabs.Root>
+      </div>
+      <div class="flex items-center gap-2.5">
+        <label
+          class="bg-background border-border focus-within:border-ring flex h-9.5 min-w-0 flex-1 items-center gap-2.5 rounded-full border px-3.5"
+        >
+          <HugeiconsIcon icon={Search01Icon} class="text-muted-foreground size-4 shrink-0" />
+          <input
+            bind:value={query}
+            aria-label={TABS.find((tab) => tab.id === view.tab)?.search}
+            placeholder={TABS.find((tab) => tab.id === view.tab)?.search}
+            class="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+          />
+        </label>
+        {#if view.tab === "subscriptions"}
+          <Button
+            variant="secondary"
+            size="lg"
+            disabled={subscriptionsStore.refreshingAll || subscriptionsStore.sources.length === 0}
+            onclick={() => void view.updateAllSubscriptions()}
+          >
+            {#if subscriptionsStore.refreshingAll}<Spinner class="size-4" />{:else}<HugeiconsIcon icon={ReloadIcon} />{/if}
+            {subscriptionsStore.refreshingAll ? "Updating" : "Update all"}
+          </Button>
+        {:else}
+          <Button
+            variant="secondary"
+            size="lg"
+            title={profileStore.isRunning ? undefined : "Turn Zeytun on to test"}
+            disabled={latencyStore.testingAll || !profileStore.isRunning || profileStore.proxies.length === 0}
+            onclick={() => void view.testAll()}
+          >
+            {#if latencyStore.testingAll}<Spinner class="size-4" />{:else}<HugeiconsIcon icon={DashboardSpeed02Icon} />{/if}
+            {latencyStore.testingAll ? "Testing" : "Test all"}
+          </Button>
+        {/if}
+        <Button size="lg" onclick={add}>
+          <HugeiconsIcon icon={Add01Icon} />
+          {view.tab === "groups" ? "New group" : "Add"}
+        </Button>
       </div>
     </div>
-  {:else if profileStore.profile && activeProfile}
-    <div class="flex flex-col gap-6 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200">
-      <PolicyGrid
-        policies={profileStore.visiblePolicies}
-        {canSelectProxy}
-        groupName={activeProfile.name}
-        onPolicyClick={handlePolicyClick}
-        onSelectPolicy={selectPolicy}
-        onSelectMember={(policyTag, memberTag) =>
-          selectPolicyMemberAction(policyTag, memberTag)}
-        onEditPolicy={(policy) => openPolicyDialog("edit-policy", policy)}
-        onDeletePolicy={deletePolicy}
-      />
 
-      {#each proxySections as section (section.id)}
-        <ProxyGrid
-          sectionId={section.id}
-          proxies={section.proxies}
-          allProxies={visibleProxies}
-          sectionTitle={section.title}
-          sectionKind={section.kind}
-          {canSelectProxy}
-          onProxyClick={handleProxyClick}
-          onEditProxy={(proxy) =>
-            openProxyDialog(
-              proxy.protocol === "chain" ? "edit-chain" : "edit",
-              proxy,
-            )}
-          onSelectProxy={selectProxy}
-          onTestProxy={runUrlTestSingle}
-          onDeleteProxy={requestDeleteProxy}
-          onAddProxy={() => openProxyDialog("proxy")}
-        />
-      {/each}
+    <div class="min-h-0 flex-1 thin-scroll ps-3 pe-1 pb-3">
+      <RowMenu>
+        {#if view.tab === "groups"}
+          <GroupsTab {query} {selected} live={picks.live} />
+        {:else if view.tab === "servers"}
+          <ServersTab {query} {selected} {used} />
+        {:else}
+          <SubscriptionsTab {query} {selected} />
+        {/if}
+      </RowMenu>
     </div>
-  {:else}
-    <div
-      class="text-muted-foreground flex flex-1 items-center justify-center py-12 text-sm"
-    >
-      No profile loaded.
+
+    {#if view.tab === "subscriptions" && subscriptionsStore.sources.length > 0}
+      <p class="text-muted-foreground border-border flex shrink-0 items-center gap-3 border-t px-6 py-4 text-xs">
+        <HugeiconsIcon icon={InformationCircleIcon} class="size-4.5 shrink-0" />
+        A subscription is a link from your provider. It fills your server list and keeps it up to date.
+      </p>
+    {/if}
+    <RestartBar />
+  </HomeCard>
+
+  {#if panel}
+    <div class="h-full w-[clamp(20rem,34vw,24.5rem)] shrink-0">
+      {#if panel.kind === "group-new"}
+        <GroupForm />
+      {:else if panel.kind === "server-add"}
+        <AddServer initial={panel.text} />
+      {:else if panel.kind === "server-new"}
+        <ServerForm
+          mode="create"
+          saving={view.busy}
+          onSave={saveServer}
+          onback={() => (view.panel = { kind: "server-add" })}
+          onclose={() => (view.panel = null)}
+        />
+      {:else if panel.kind === "subscription-add"}
+        <SubscriptionForm initialUrl={panel.url} />
+      {:else if "tag" in panel}
+        {@const proxy = proxyOf(panel.tag)}
+        {@const policy = policyOf(panel.tag)}
+        {@const tag = panel.tag}
+        {#key `${panel.kind} ${tag}`}
+          {#if panel.kind === "group-edit"}
+            <GroupForm {policy} chain={policy ? null : proxy} />
+          {:else if policy || proxy?.protocol === "chain"}
+            <GroupPanel {policy} chain={policy ? null : proxy} live={picks.live} />
+          {:else if proxy && (panel.kind === "server-edit" || panel.kind === "server-copy")}
+            <ServerForm
+              mode={panel.kind === "server-edit" ? "edit" : "copy"}
+              {proxy}
+              saving={view.busy}
+              onSave={saveServer}
+              onclose={() => (view.panel = { kind: "server", tag })}
+            />
+          {:else if proxy && panel.kind === "server-share"}
+            <SharePanel title={proxy.title} serverTag={tag} onclose={() => (view.panel = { kind: "server", tag })} />
+          {:else if proxy}
+            <ServerPanel {proxy} live={picks.live} />
+          {/if}
+        {/key}
+      {:else}
+        {@const source = sourceOf(panel.id)}
+        {@const id = panel.id}
+        {#if source}
+          {#key `${panel.kind} ${id}`}
+            {#if panel.kind === "subscription-edit"}
+              <SubscriptionForm {source} />
+            {:else if panel.kind === "subscription-changes"}
+              <SubscriptionChanges {source} />
+            {:else if panel.kind === "subscription-delete"}
+              <SubscriptionDelete {source} />
+            {:else if panel.kind === "subscription-share"}
+              <SharePanel
+                title={source.settings.name}
+                url={source.settings.url}
+                onclose={() => (view.panel = { kind: "subscription", id })}
+              />
+            {:else}
+              <SubscriptionPanel {source} />
+            {/if}
+          {/key}
+        {/if}
+      {/if}
     </div>
   {/if}
 </div>
-
-{#if dialogKind === "proxy" || dialogKind === "edit"}
-  <ProxySheet
-    bind:open={dialogOpen}
-    mode={dialogKind === "proxy" ? "create" : "edit"}
-    proxy={activeProxy}
-    saving={action.saving}
-    onSave={saveProxy}
-  />
-{:else if dialogKind === "chain" || dialogKind === "edit-chain"}
-  <ProxyChainSheet
-    bind:open={dialogOpen}
-    mode={dialogKind === "chain" ? "create" : "edit"}
-    proxy={activeProxy}
-    allProxies={visibleProxies}
-    saving={action.saving}
-    onSave={saveProxyChain}
-  />
-{:else if dialogKind === "policy" || dialogKind === "edit-policy"}
-  <PolicySheet
-    bind:open={dialogOpen}
-    mode={dialogKind === "policy" ? "create" : "edit"}
-    policy={activePolicy}
-    proxies={visibleProxies}
-    saving={action.saving}
-    onSave={savePolicy}
-  />
-{/if}
-
-<SubscriptionSheet
-  bind:open={subscriptionSheetOpen}
-  mode={subscriptionSheetMode}
-  source={activeSubscriptionSource}
-  saving={action.saving}
-  onSave={handleSaveSubscription}
-/>
-
-<AlertDialog.Root bind:open={deleteProxyOpen}>
-  <AlertDialog.Content>
-    <AlertDialog.Header>
-      <AlertDialog.Title>Delete proxy?</AlertDialog.Title>
-      <AlertDialog.Description>
-        Rules that use this proxy will use Global Proxy instead. You can undo
-        this for a few seconds.
-      </AlertDialog.Description>
-    </AlertDialog.Header>
-    <AlertDialog.Footer>
-      <AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-      <AlertDialog.Action
-        onclick={confirmDeleteProxy}
-        disabled={action.saving}
-        class="bg-destructive text-destructive-foreground hover:bg-destructive/90 w-18"
-      >
-        {#if action.saving}
-          <Spinner class="border-white/30 border-t-white" />
-        {:else}
-          Delete
-        {/if}
-      </AlertDialog.Action>
-    </AlertDialog.Footer>
-  </AlertDialog.Content>
-</AlertDialog.Root>

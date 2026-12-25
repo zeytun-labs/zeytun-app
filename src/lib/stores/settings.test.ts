@@ -25,6 +25,19 @@ describe("migrateSettings", () => {
     expect(migrated.receivePrereleaseUpdates).toBe(false);
   });
 
+  it("keeps turning on when Zeytun opens for people who never chose", () => {
+    const migrated = migrateSettings({ settingsVersion: SETTINGS_VERSION });
+    expect(migrated.openAs).toBe("last");
+    expect(migrated.wasOn).toBe(true);
+  });
+
+  it("writes the old default test address the new way, and leaves others alone", () => {
+    expect(migrateSettings({ internetTestUrl: "google.com" }).internetTestUrl).toBe(
+      defaultSettings.internetTestUrl,
+    );
+    expect(migrateSettings({ internetTestUrl: "example.org" }).internetTestUrl).toBe("example.org");
+  });
+
   it("defaults fresh installs to pre-release updates", () => {
     expect(defaultSettings.receivePrereleaseUpdates).toBe(true);
     expect(migrateSettings({}).receivePrereleaseUpdates).toBe(true);

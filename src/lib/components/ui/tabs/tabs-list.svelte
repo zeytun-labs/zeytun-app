@@ -32,12 +32,12 @@
 		variant?: TabsListVariant;
 	} = $props();
 
-	// Sliding hover blob behind tabs (same as dropdown/select). Primary
-	// variant uses the primary accent as the blob color.
+	// The selected tab always sits on the primary color. "line" has its own
+	// underline, so it only gets the faint hover blob.
 	$effect(() => {
 		if (!ref) return;
 		return slidingHighlight(ref, {
-			blobClass: variant === "primary" ? "bg-primary" : undefined,
+			blobClass: variant === "line" ? undefined : "bg-primary",
 		}).destroy;
 	});
 </script>

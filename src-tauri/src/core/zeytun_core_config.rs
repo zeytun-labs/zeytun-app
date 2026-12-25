@@ -817,11 +817,9 @@ impl ZeytunCoreConfigBuilder {
                     crate::core::models::zeytun_core::route::ConnectionAskOptions {
                         enabled: true,
                         timeout_ms: Some(a.timeout_ms.max(1000)),
-                        group_by: Some(if a.group_by == "process_dest" {
-                            "process_dest".to_string()
-                        } else {
-                            "process".to_string()
-                        }),
+                        // One question per website: the window groups them by
+                        // app itself, so "only this website" answers just one.
+                        group_by: Some("process_dest".to_string()),
                         on_timeout: Some("final".to_string()),
                     },
                 )

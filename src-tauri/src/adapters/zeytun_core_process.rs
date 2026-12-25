@@ -773,6 +773,24 @@ pub fn is_elevated() -> bool {
     true
 }
 
+/// Whether the system asks the user before `binary` can run TUN.
+pub fn tun_needs_permission(binary: &std::path::Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = binary;
+        !crate::adapters::privileged_core::helper_is_current()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        !linux_has_net_admin_cap(binary)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = binary;
+        !is_elevated()
+    }
+}
+
 #[cfg(target_os = "windows")]
 pub fn relaunch_as_admin() -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;

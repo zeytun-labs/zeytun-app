@@ -1,52 +1,40 @@
 <script lang="ts" module>
   import {
     Home04Icon,
-    DashboardSquare01Icon,
-    CommandLineIcon,
     ArrowDataTransferHorizontalIcon,
     Book02Icon,
     Settings03Icon,
-    Cardiogram01Icon,
+    PulseRectangle01Icon,
     TestTube01Icon,
     BorderFullIcon,
     AddressBookIcon,
+    ChartColumnIcon,
   } from "@hugeicons/core-free-icons";
 
   type NavItem = {
     title: string;
-    url?: string;
-    onClick?: () => void;
+    url: string;
+    also?: string[];
     icon: typeof Home04Icon;
   };
 
   const navMain: NavItem[] = [
     { title: "Home", url: "/", icon: Home04Icon },
+    { title: "Servers", url: "/policy", icon: ArrowDataTransferHorizontalIcon },
+    { title: "Rules", url: "/rule", icon: Book02Icon },
     {
-      title: "Control Center",
-      url: "/control-center",
-      icon: DashboardSquare01Icon,
+      title: "Activity",
+      url: "/activity",
+      icon: PulseRectangle01Icon,
     },
-    { title: "Process", url: "/process", icon: CommandLineIcon },
-    { title: "Policy", url: "/policy", icon: ArrowDataTransferHorizontalIcon },
-    { title: "Rule", url: "/rule", icon: Book02Icon },
+    { title: "Usage", url: "/usage", icon: ChartColumnIcon },
     { title: "DNS", url: "/dns", icon: AddressBookIcon },
     { title: "Tools", url: "/tools", icon: TestTube01Icon },
     { title: "Logs", url: "/logs", icon: BorderFullIcon },
   ];
 
   const navSecondary: NavItem[] = [
-    {
-      title: "Traffic Monitor",
-      url: "/inspector",
-      icon: Cardiogram01Icon,
-    },
-    {
-      title: "Settings",
-      onClick: () => {
-        document.dispatchEvent(new CustomEvent("open-settings"));
-      },
-      icon: Settings03Icon,
-    },
+    { title: "Settings", url: "/settings", icon: Settings03Icon },
   ];
 </script>
 
@@ -56,15 +44,19 @@
   import { cn } from "$lib/utils";
   import LogoIcon from "./logo-icon.svelte";
   import NavProfile from "./nav-profile.svelte";
+  import NotificationsBell from "./notifications-bell.svelte";
+  import { powerStore } from "$lib/stores/power.svelte";
   import { coreReadActiveConfig } from "$lib/core/api";
   import { updaterStore } from "$lib/stores/updater.svelte";
   import { toast } from "svelte-sonner";
   import { errorMessage } from "$lib/errors";
 
-  function isActive(url?: string) {
-    if (!url) return false;
-    if (url === "/") return page.url.pathname === "/";
-    return page.url.pathname === url || page.url.pathname.startsWith(`${url}/`);
+  function isActive(item: NavItem) {
+    const path = page.url.pathname;
+    if (item.url === "/") return path === "/";
+    return [item.url, ...(item.also ?? [])].some(
+      (url) => url && (path === url || path.startsWith(`${url}/`)),
+    );
   }
 
   // Sliding hover pill — one blob that translates behind the hovered item.
@@ -91,7 +83,7 @@
 
   const pillClass = cn(
     "group/pill pointer-events-auto relative flex w-12 flex-col gap-1 overflow-hidden rounded-[1.5rem] p-1",
-    "border border-border/40 bg-popover/70 text-card-foreground shadow-lg",
+    "border border-border bg-popover/90 text-card-foreground",
     "backdrop-blur-xl backdrop-saturate-150",
     "transition-[width] duration-300 ease-out will-change-[width]",
     "hover:w-48",
@@ -134,53 +126,29 @@
     e: PointerEvent & { currentTarget: EventTarget & HTMLElement },
   ) => void,
 )}
-  {#if item.onClick}
-    <button
-      type="button"
-      data-active={isActive(item.url) || undefined}
-      class={itemClass}
-      aria-label={item.title === "Settings" && updaterStore.available
-        ? `Settings — update ${updaterStore.ready ? "ready" : "available"}`
-        : item.title}
-      onclick={item.onClick}
-      onpointerenter={onEnter}
+  {@const update = item.url === "/settings" && updaterStore.available}
+  <a
+    href={update ? "/settings?tab=updates" : item.url}
+    data-active={isActive(item) || undefined}
+    class={itemClass}
+    aria-label={update ? `Settings, update ${updaterStore.ready ? "ready" : "available"}` : undefined}
+    onpointerenter={onEnter}
+  >
+    <span class="relative flex size-9 shrink-0 items-center justify-center">
+      <HugeiconsIcon icon={item.icon} class="size-5!" />
+      {#if update && !isActive(item)}
+        <span
+          class="bg-primary ring-popover absolute end-1.5 top-1.5 size-2 rounded-full ring-2"
+          aria-hidden="true"
+        ></span>
+      {/if}
+    </span>
+    <span
+      class="truncate pr-2.5 opacity-0 transition-opacity duration-200 group-hover/pill:opacity-100"
     >
-      <span class="relative flex size-9 shrink-0 items-center justify-center">
-        <HugeiconsIcon icon={item.icon} class="size-5!" />
-        {#if item.title === "Settings" && updaterStore.available}
-          <span
-            class="bg-primary ring-popover absolute end-1.5 top-1.5 size-2 rounded-full ring-2"
-            aria-hidden="true"
-          ></span>
-        {/if}
-      </span>
-      <span
-        class="truncate pr-2.5 opacity-0 transition-opacity duration-200 group-hover/pill:opacity-100"
-      >
-        {item.title === "Settings" && updaterStore.available
-          ? updaterStore.ready
-            ? "Update ready"
-            : "Update available"
-          : item.title}
-      </span>
-    </button>
-  {:else}
-    <a
-      href={item.url}
-      data-active={isActive(item.url) || undefined}
-      class={itemClass}
-      onpointerenter={onEnter}
-    >
-      <span class="flex size-9 shrink-0 items-center justify-center">
-        <HugeiconsIcon icon={item.icon} class="size-5!" />
-      </span>
-      <span
-        class="truncate pr-2.5 opacity-0 transition-opacity duration-200 group-hover/pill:opacity-100"
-      >
-        {item.title}
-      </span>
-    </a>
-  {/if}
+      {update ? (updaterStore.ready ? "Update ready" : "Update available") : item.title}
+    </span>
+  </a>
 {/snippet}
 
 <aside
@@ -194,7 +162,12 @@
     onclick={handleLogoClick}
     onkeydown={(e) => e.key === "Enter" && handleLogoClick()}
   >
-    <LogoIcon class="size-9! text-primary drop-shadow-sm" />
+    <LogoIcon
+      class={cn(
+        "size-9! transition-colors duration-500",
+        powerStore.phase === "off" ? "text-chart-3" : "text-primary",
+      )}
+    />
   </div>
 
   <nav
@@ -226,6 +199,10 @@
         2}px; opacity: {secHi.on ? 1 : 0}"
       aria-hidden="true"
     ></div>
+    <NotificationsBell
+      class={itemClass}
+      onpointerenter={(e) => moveHighlight(e, (h) => (secHi = h))}
+    />
     {#each navSecondary as item (item.title)}
       {@render navLink(item, (e) => moveHighlight(e, (h) => (secHi = h)))}
     {/each}
@@ -234,6 +211,6 @@
   <div
     class="pointer-events-auto flex size-12 shrink-0 items-center justify-center"
   >
-    <NavProfile compact />
+    <NavProfile />
   </div>
 </aside>

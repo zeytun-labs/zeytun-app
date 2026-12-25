@@ -1,5 +1,6 @@
 use super::*;
 use crate::core::dto::{Rule, RuleType, TempRule};
+use crate::core::manager::connection_answers::{HeldConnection, Keep};
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -79,6 +80,12 @@ impl Fixture {
                         && server_fail_temp.load(Ordering::Relaxed))
                 {
                     "500 Internal Server Error"
+                } else if headers.starts_with("POST /connection-ask/decide") {
+                    match String::from_utf8_lossy(&request[header_end..]) {
+                        body if body.contains("expired") => "404 Not Found",
+                        body if body.contains("broken") => "500 Internal Server Error",
+                        _ => "204 No Content",
+                    }
                 } else {
                     "204 No Content"
                 };
@@ -180,7 +187,6 @@ fn temp_rule(id: u64) -> TempRule {
         enabled: true,
         expires_at: i64::MAX,
         session: false,
-        ask_group_key: None,
     }
 }
 
@@ -235,19 +241,15 @@ fn temp_session_promotion_and_ask_paths_acknowledge_live_changes() {
                 f.manager.update_temp_rules(rules).unwrap();
             }
             "promote" => f.manager.promote_temp_rule(3).unwrap(),
-            "ask" => f
-                .manager
-                .decide_connection_ask(
-                    "ask-id".into(),
-                    "direct".into(),
-                    false,
-                    true,
-                    Some("/Applications/Example.app/Contents/MacOS/Example".into()),
-                    None,
-                    None,
-                    None,
-                )
-                .unwrap(),
+            "ask" => {
+                f.manager
+                    .add_answer_rules(
+                        vec![(RuleType::Domain, "a.test".into())],
+                        "direct",
+                        Keep::Always,
+                    )
+                    .unwrap();
+            }
             _ => unreachable!(),
         }
         f.assert_applied();
@@ -465,4 +467,88 @@ fn stopped_or_different_applied_profile_is_not_acknowledged() {
         f.manager.update_rules(rules).unwrap();
         f.assert_pending();
     }
+}
+
+#[test]
+fn an_answer_becomes_a_rule_that_undo_takes_back() {
+    let held = [HeldConnection {
+        id: "ask".into(),
+        group_key: Some("app".into()),
+    }];
+    let rules = |f: &Fixture| {
+        let p = &f.manager.profile;
+        [p.rules.len(), p.temp_rules.len(), p.session_rules.len()]
+    };
+    for (keep, list) in [
+        (Keep::Always, 0),
+        (Keep::Hour, 1),
+        (Keep::Day, 1),
+        (Keep::Restart, 2),
+    ] {
+        for undo in [false, true] {
+            // Reading the status notices that no core runs, so it comes last.
+            let mut f = Fixture::new();
+            let mut expected = rules(&f);
+            let site = vec![(RuleType::Domain, "asked.test".to_string())];
+            let added = f.manager.add_answer_rules(site, "block", keep).unwrap();
+            f.manager.release_held(&held, "block").unwrap();
+            if undo {
+                f.manager.remove_answer_rules(&added).unwrap();
+            } else {
+                expected[list] += 1;
+            }
+            assert_eq!(rules(&f), expected, "{keep:?}, undo: {undo}");
+            f.assert_applied();
+        }
+    }
+}
+
+#[test]
+fn the_same_answer_twice_adds_one_rule() {
+    let mut f = Fixture::new();
+    let site = || vec![(RuleType::Domain, "asked.test".to_string())];
+    let first = f
+        .manager
+        .add_answer_rules(site(), "direct", Keep::Always)
+        .unwrap();
+    let second = f
+        .manager
+        .add_answer_rules(site(), "direct", Keep::Always)
+        .unwrap();
+    assert!(!first.is_empty() && second.is_empty());
+    // A different answer comes first, so it wins.
+    f.manager
+        .add_answer_rules(site(), "block", Keep::Always)
+        .unwrap();
+    assert_eq!(f.manager.profile.rules[0].outbound, "block");
+    assert_eq!(
+        f.manager.profile.rules.last().unwrap().kind,
+        RuleType::Final
+    );
+}
+
+#[test]
+fn an_answer_to_a_missing_group_changes_nothing() {
+    let mut f = Fixture::new();
+    let before = f.manager.profile.rules.len();
+    let result = f.manager.add_answer_rules(
+        vec![(RuleType::Domain, "asked.test".into())],
+        "gone",
+        Keep::Always,
+    );
+    assert!(result.is_err());
+    assert_eq!(f.manager.profile.rules.len(), before);
+}
+
+#[test]
+fn a_question_that_ran_out_is_fine_but_a_failure_is_told() {
+    let f = Fixture::new();
+    let held = |id: &str| {
+        [HeldConnection {
+            id: id.into(),
+            group_key: None,
+        }]
+    };
+    assert!(f.manager.release_held(&held("expired"), "block").is_ok());
+    assert!(f.manager.release_held(&held("broken"), "block").is_err());
 }

@@ -202,6 +202,9 @@ pub struct CreateProfileInput {
     pub update_interval_hours: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Start with everything another profile has instead of an empty one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_from: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -2,9 +2,6 @@ import { describe, expect, test } from "vitest";
 import {
   dnsProtocolFromAddress,
   dnsDetourExists,
-  dnsRuleTargetExists,
-  dnsRuleTargetLabel,
-  dnsServerDeleteError,
   normalizeDnsServerAddress,
   upsertDnsServer,
   type DnsProtocol,
@@ -107,21 +104,6 @@ describe("DNS server edits and references", () => {
     expect(() => upsertDnsServer(servers, {
       name: "Removed server", address: "1.1.1.1", protocol: "UDP", detour: null,
     }, "missing", true)).toThrow("no longer exists");
-  });
-
-  test("deletion protects final and disabled rule references", () => {
-    expect(dnsServerDeleteError(dns, "google")).toContain("final DNS resolver");
-    expect(dnsServerDeleteError(dns, "google")).toContain("1 DNS rule");
-    expect(dnsServerDeleteError(dns, "cloudflare")).toBeNull();
-  });
-
-  test("built-in system DNS is available without custom servers and has a readable label", () => {
-    expect(dnsRuleTargetExists("local-dns", [])).toBe(true);
-    expect(dnsRuleTargetLabel("local-dns", [])).toBe("Local (System)");
-    expect(dnsRuleTargetExists("block", [])).toBe(true);
-    expect(dnsRuleTargetExists("missing", servers)).toBe(false);
-    expect(dnsRuleTargetExists("google", servers)).toBe(true);
-    expect(dnsRuleTargetLabel("google", servers)).toBe("Google");
   });
 
   test("DNS detours accept individual proxies as well as policies and direct", () => {

@@ -15,7 +15,9 @@ pub enum ConnStatus {
 pub struct ConnRecord {
     pub id: String,
     pub status: ConnStatus,
-    pub policy: String, // raw outbound tag; UI resolves to display name
+    pub policy: String, // raw tag of the server it left through; UI resolves the name
+    /// Tag the rule sent it to: a group, or the same as `policy`.
+    pub route: String,
     pub is_proxy: bool,
     pub process_name: String,
     pub process_path: String,
@@ -38,6 +40,7 @@ pub struct ConnDto {
     pub id: String,
     pub status: ConnStatus,
     pub policy: String,
+    pub route: String,
     pub is_proxy: bool,
     pub process_name: String,
     pub process_path: String,
@@ -63,6 +66,7 @@ impl ConnDto {
             id: r.id.clone(),
             status: r.status,
             policy: r.policy.clone(),
+            route: r.route.clone(),
             is_proxy: r.is_proxy,
             process_name: r.process_name.clone(),
             process_path: r.process_path.clone(),
@@ -166,6 +170,7 @@ mod tests {
             id: id.into(),
             status: ConnStatus::Completed,
             policy: String::new(),
+            route: String::new(),
             is_proxy: false,
             process_name: String::new(),
             process_path: String::new(),

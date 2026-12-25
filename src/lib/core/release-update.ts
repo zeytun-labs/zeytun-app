@@ -15,10 +15,13 @@ export type DownloadEvent =
 export class ReleaseUpdate extends Resource {
   readonly version: string;
   readonly currentVersion: string;
+  /** Release notes, as written on GitHub. */
+  readonly notes: string;
   constructor(metadata: ReleaseMetadata) {
     super(metadata.rid);
     this.version = metadata.version;
     this.currentVersion = metadata.currentVersion;
+    this.notes = metadata.body ?? "";
   }
   async download(onEvent: (event: DownloadEvent) => void) {
     const channel = new Channel<DownloadEvent>();

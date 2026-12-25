@@ -60,19 +60,11 @@ class DashboardStore {
   globalUploadSpeed = $state(0);
   globalDownloadSpeed = $state(0);
   
-  selectedProcessName = $state<string | null>(null);
-  sortBy = $state<"speed" | "traffic" | "name">("traffic");
-  searchQuery = $state("");
-
   #unlisten: UnlistenFn | null = null;
   #listening = false;
 
   constructor() {
     void this.setupListeners();
-  }
-
-  get selectedProcess() {
-    return this.processes.find(p => p.name === this.selectedProcessName) || null;
   }
 
   async setupListeners() {
@@ -108,27 +100,6 @@ class DashboardStore {
     this.#listening = false;
   }
 
-  filteredProcesses = $derived.by(() => {
-    const q = this.searchQuery.trim().toLowerCase();
-    const list = q
-      ? this.processes.filter((p) => p.name.toLowerCase().includes(q))
-      : this.processes;
-    return [...list].sort((a, b) => {
-      if (this.sortBy === "name") {
-        return a.name.localeCompare(b.name);
-      }
-      if (this.sortBy === "speed") {
-        const speedA = a.uploadSpeed + a.downloadSpeed;
-        const speedB = b.uploadSpeed + b.downloadSpeed;
-        if (speedB !== speedA) return speedB - speedA;
-      } else {
-        const totalA = a.totalUploadSinceLaunch + a.totalDownloadSinceLaunch;
-        const totalB = b.totalUploadSinceLaunch + b.totalDownloadSinceLaunch;
-        if (totalB !== totalA) return totalB - totalA;
-      }
-      return a.name.localeCompare(b.name);
-    });
-  });
 }
 
 export const dashboardStore = new DashboardStore();
