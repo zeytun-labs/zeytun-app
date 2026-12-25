@@ -43,7 +43,9 @@ pub(crate) fn options(kind: Kind) -> &'static [Act] {
         Kind::EmptyPolicy => &[Act::Delete, Act::Replace],
         Kind::ProxyChain => &[Act::Delete, Act::Replace],
         Kind::ProxyDetour => &[Act::Remove, Act::Replace, Act::Delete],
-        Kind::Route | Kind::RulesetAction => &[Act::Replace, Act::Disable],
+        Kind::Route => &[Act::Replace, Act::Delete, Act::Disable],
+        // No Delete: DNS and routing rules may match on the rule set.
+        Kind::RulesetAction => &[Act::Replace, Act::Disable],
         Kind::Final => &[Act::Replace],
         Kind::TempRule | Kind::SessionRule => &[Act::Delete, Act::Replace, Act::Disable],
         Kind::DnsDetour | Kind::RulesetDownloadPolicy => &[Act::Remove, Act::Replace],
@@ -333,6 +335,10 @@ fn apply(
             rewrite_proxy_refs(proxy, targets, replacement)?;
         }
         Kind::Route | Kind::Final => {
+            if kind == Kind::Route && *action == A::Delete {
+                profile.rules.retain(|r| r.id.to_string() != owner);
+                return Ok(());
+            }
             let rule = profile
                 .rules
                 .iter_mut()
@@ -515,6 +521,20 @@ pub(crate) fn plan_delete(
                 cause.insert(owner.clone(), owner_label.clone());
             }
             progressed = true;
+            // A later round can reach the same owner again (a group that held
+            // both a node and a group deleted since). Keep it one item.
+            if let Some(seen) = plan
+                .items
+                .iter_mut()
+                .find(|i| i.kind == kind && i.owner == owner)
+            {
+                for label in target_labels {
+                    if !seen.targets.contains(&label) {
+                        seen.targets.push(label);
+                    }
+                }
+                continue;
+            }
             match action.kind() {
                 Act::Replace => plan.summary.replaced += 1,
                 Act::Remove => plan.summary.removed += 1,
@@ -721,5 +741,43 @@ mod tests {
         let (after, plan) = plan_delete(&profile, "sub1", &Default::default());
         assert!(plan.items.is_empty() && plan.error.is_none());
         assert_eq!(after.proxies.len(), 1);
+    }
+
+    #[test]
+    fn remove_all_deletes_rules_but_keeps_a_valid_final() {
+        let resolutions = SubscriptionDeleteResolutions {
+            strategy: ResolutionStrategy::RemoveAll,
+            overrides: vec![],
+        };
+        let (after, plan) = plan_delete(&profile(), "sub1", &resolutions);
+        assert_eq!(plan.error, None);
+        assert_eq!(
+            item(&plan, Kind::Route, "1").action,
+            ResolutionAction::Delete
+        );
+        // Rule 2 used the group that was deleted, so it goes too.
+        assert_eq!(after.rules.len(), 1);
+        assert_eq!(after.rules[0].id, FINAL_RULE_ID);
+        assert_eq!(after.rules[0].outbound, DEFAULT_SELECTOR_POLICY_TAG);
+    }
+
+    #[test]
+    fn an_owner_reached_in_two_rounds_is_one_item() {
+        let mut profile = profile();
+        let mixed = profile
+            .policies
+            .iter_mut()
+            .find(|p| p.tag == "mixed")
+            .unwrap();
+        mixed.members = Some(vec!["a".into(), "only-sub".into(), "m".into()]);
+        let (after, plan) = plan_delete(&profile, "sub1", &Default::default());
+        assert_eq!(plan.error, None);
+        let items: Vec<_> = plan.items.iter().filter(|i| i.owner == "mixed").collect();
+        assert_eq!(items.len(), 1, "{items:#?}");
+        assert_eq!(items[0].targets, ["A", "ONLY-SUB"]);
+        // "mixed" and "only-sub" each lose members once.
+        assert_eq!(plan.summary.removed, 2);
+        let mixed = after.policies.iter().find(|p| p.tag == "mixed").unwrap();
+        assert_eq!(mixed.members.as_deref(), Some(&["m".to_string()][..]));
     }
 }

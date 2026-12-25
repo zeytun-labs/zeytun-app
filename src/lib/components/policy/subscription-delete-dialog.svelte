@@ -159,7 +159,7 @@
     empty_policy: { delete: "Delete group" },
     proxy_chain: { delete: "Delete proxy" },
     proxy_detour: { remove: "Connect without detour", delete: "Delete proxy" },
-    route: { disable: "Turn off rule" },
+    route: { delete: "Delete rule", disable: "Turn off rule" },
     temp_rule: { delete: "Delete rule", disable: "Turn off rule" },
     session_rule: { delete: "Delete rule", disable: "Turn off rule" },
     dns_detour: { remove: "Use follow mode" },
@@ -264,7 +264,7 @@
   const STRATEGIES = [
     { value: "recommended", title: "Decide per item", hint: "Starts with the recommended choice for each" },
     { value: "replace_with", title: "Replace everywhere", hint: "Point everything at one outbound" },
-    { value: "remove_all", title: "Remove everything", hint: "Delete what used these nodes" },
+    { value: "remove_all", title: "Remove everything", hint: "Delete rules and proxies that used these nodes; Final and rule sets use the selected proxy" },
   ] as const;
 </script>
 
