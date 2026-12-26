@@ -130,9 +130,15 @@ jobs:
 
   # Runs after macOS so both jobs add to one draft: tauri-action finds the draft
   # by tag and merges this platform into the latest.json already attached to it.
+  # A dry run neither signs nor touches the draft, so it does not wait on a
+  # macOS runner: hosted macOS capacity must not block testing Windows.
   release-windows:
     name: Build Windows release
-    needs: release
+    needs: [validate, release]
+    if: >-
+      always() && needs.validate.result == 'success' &&
+      (needs.release.result == 'success' ||
+       (github.event_name == 'workflow_dispatch' && inputs.dry_run))
     runs-on: windows-2025
     timeout-minutes: 60
     permissions:
