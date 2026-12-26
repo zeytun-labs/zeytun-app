@@ -48,6 +48,8 @@
         stroke-linecap="round"
         stroke-dasharray="{arc.length} {AROUND}"
         stroke-dashoffset={-arc.start}
+        class="arc"
+        style:animation-delay="{i * 90}ms"
       />
     {/each}
   </svg>
@@ -61,3 +63,20 @@
     {/each}
   </ul>
 </div>
+
+<style>
+  .arc {
+    animation: draw 700ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+  @keyframes draw {
+    from {
+      stroke-dasharray: 0 999;
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .arc {
+      animation: none;
+    }
+  }
+</style>

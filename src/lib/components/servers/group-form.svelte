@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { slidingChoices } from "$lib/actions/sliding-highlight";
   import { slide } from "svelte/transition";
   import { prefersReducedMotion } from "svelte/motion";
   import { HugeiconsIcon } from "@hugeicons/svelte";
@@ -141,9 +142,9 @@
     role="radio"
     aria-checked={on}
     onclick={() => setWay(way.id)}
-    class="focus-visible:ring-ring flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset {on
-      ? 'bg-primary-tint'
-      : 'hover:bg-muted/60'}"
+    class="focus-visible:ring-ring flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset"
+data-item
+data-active={on || undefined}
   >
     <HugeiconsIcon icon={WAY_ICONS[way.id]} class="text-muted-foreground size-4.5 shrink-0" />
     <span class="min-w-0 flex-1">
@@ -177,7 +178,7 @@
   {#if step === "way"}
     {@render nameField()}
     <div role="radiogroup" aria-label="How it chooses" class="flex flex-col gap-4">
-      <div class={WELL}>
+      <div use:slidingChoices class={WELL}>
         {#each ways.filter((way) => !way.advanced) as way (way.id)}{@render wayRow(way)}{/each}
       </div>
       <button
@@ -193,7 +194,7 @@
         />
       </button>
       {#if advancedOpen}
-        <div class={WELL} transition:slide={motion}>
+        <div use:slidingChoices class={WELL} transition:slide={motion}>
           {#each ways.filter((way) => way.advanced) as way (way.id)}{@render wayRow(way)}{/each}
         </div>
       {/if}

@@ -1,20 +1,22 @@
 <script lang="ts">
   import { HugeiconsIcon } from "@hugeicons/svelte";
-  import { Copy01Icon, Delete02Icon, PencilEdit02Icon, ReloadIcon } from "@hugeicons/core-free-icons";
+  import { Delete02Icon, PencilEdit02Icon, ReloadIcon } from "@hugeicons/core-free-icons";
   import Panel from "$lib/components/servers/panel.svelte";
   import { Button } from "$lib/components/ui/button";
   import { Spinner } from "$lib/components/ui/spinner";
   import { Switch } from "$lib/components/ui/switch";
   import { setName } from "$lib/core/rules";
   import type { RuleSet } from "$lib/core/types";
-  import { appToast } from "$lib/toast";
-  import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import CopyMark from "$lib/components/copy-mark.svelte";
+  import { useCopied } from "$lib/composables/use-copied.svelte";
   import GoesThrough from "./goes-through.svelte";
   import NoteField from "./note-field.svelte";
   import SetIcon from "./set-icon.svelte";
   import { setState } from "./sets";
   import ThroughSelect from "./through-select.svelte";
   import { rulesView as view } from "./view.svelte";
+
+  const clip = useCopied();
 
   let { set, live, now }: { set: RuleSet; live: Record<string, string>; now: number } = $props();
 
@@ -24,14 +26,6 @@
   const through = $derived(set.download_policy || "direct");
   let retryThrough = $state<string | null>(null);
 
-  async function copy() {
-    try {
-      await writeText(set.source);
-      appToast.success("Link copied");
-    } catch (error) {
-      appToast.error(error, { title: "Couldn't copy the link" });
-    }
-  }
 </script>
 
 <Panel title={name} subtitle={status.text}>
@@ -75,8 +69,8 @@
         <p class="text-muted-foreground min-w-0 flex-1 truncate text-[13px] select-text" title={set.source}>
           {set.source}
         </p>
-        <Button variant="ghost" size="icon-sm" aria-label="Copy link" title="Copy link" onclick={() => void copy()}>
-          <HugeiconsIcon icon={Copy01Icon} />
+        <Button variant="ghost" size="icon-sm" aria-label="Copy link" title="Copy link" onclick={() => void clip.copy(set.source, "Couldn't copy the link")}>
+          <CopyMark copied={clip.copied} label="Copy link" iconClass="" iconOnly />
         </Button>
       </div>
     </div>

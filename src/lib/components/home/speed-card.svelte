@@ -12,8 +12,11 @@
     formatSpeed,
     type SpeedDataPoint,
   } from "$lib/stores/dashboardStore.svelte";
+  import { cubicOut } from "svelte/easing";
+  import { prefersReducedMotion, Tween } from "svelte/motion";
   import { powerStore } from "$lib/stores/power.svelte";
   import { profileStore } from "$lib/stores/profile.svelte";
+  import Rolling from "$lib/components/rolling.svelte";
   import HomeCard from "./home-card.svelte";
 
   const down = $derived(formatSpeed(dashboardStore.globalDownloadSpeed));
@@ -53,12 +56,34 @@
   let height = $state(0);
   const history = $derived(dashboardStore.speedHistory);
   // Leave headroom, and never let a few idle bytes fill the chart.
-  const peak = $derived(
-    Math.max(50_000, ...history.map((p) => Math.max(p.download, p.upload))) * 1.15,
+  const peak = Tween.of(
+    () => Math.max(50_000, ...history.map((p) => Math.max(p.download, p.upload))) * 1.15,
+    { duration: prefersReducedMotion.current ? 0 : 600, easing: cubicOut },
   );
-  const x = (_: SpeedDataPoint, i: number) =>
-    (i / Math.max(1, history.length - 1)) * width;
-  const y = (bytes: number) => height - 3 - (bytes / peak) * (height - 6);
+  const y = (bytes: number) => height - 3 - (bytes / peak.current) * (height - 6);
+
+  // The newest point is drawn just past the right edge and the whole drawing
+  // glides there until the next one is due. Only the finished drawing moves,
+  // so this costs no repaint.
+  const step = $derived(width / Math.max(1, history.length - 2));
+  const x = (_: SpeedDataPoint, i: number) => i * step;
+  let strip = $state<HTMLElement | null>(null);
+  const DOTS = 7;
+  let ticks = 0;
+  let dots = $state(0);
+  $effect(() => {
+    const [before, last] = history.slice(-2);
+    if (!strip || !before || !last) return;
+    // The dots belong to the background of the drawing: keep them in step.
+    dots = -((++ticks * step) % DOTS);
+    const glide = strip.animate([{ transform: "none" }, { transform: `translateX(${-step}px)` }], {
+      duration: prefersReducedMotion.current
+        ? 0
+        : Math.min(2000, Math.max(300, last.date.getTime() - before.date.getTime())),
+      fill: "forwards",
+    });
+    return () => glide.cancel();
+  });
 
   const downLine = $derived(
     line<SpeedDataPoint>().x(x).y((p) => y(p.download)).curve(curveMonotoneX)(history) ?? "",
@@ -78,7 +103,7 @@
       {label}
     </div>
     <div class="mt-1 flex items-baseline gap-1.5">
-      <span class="text-[28px] leading-8 font-semibold tracking-tight tabular-nums">{value.value}</span>
+      <span class="text-[28px] leading-8 font-semibold tracking-tight tabular-nums"><Rolling value={value.value} /></span>
       <span class="text-muted-foreground text-[13px]">{value.unit}</span>
     </div>
   </div>
@@ -98,29 +123,31 @@
   </div>
 
   <div
-    class="mt-2 min-h-0 flex-1 transition-opacity duration-500 {powerStore.phase === 'on' ? '' : 'opacity-25'}"
+    class="mt-2 min-h-0 flex-1 overflow-hidden transition-opacity duration-500 {powerStore.phase === 'on' ? '' : 'opacity-25'}"
     bind:clientWidth={width}
     bind:clientHeight={height}
     aria-hidden="true"
   >
     {#if width > 0 && height > 0}
-      <svg {width} {height} class="block">
-        <defs>
-          <pattern id="speed-dots" width="7" height="7" patternUnits="userSpaceOnUse">
-            <circle cx="2" cy="2" r="1" fill="var(--chart-1)" />
-          </pattern>
-          <linearGradient id="speed-fade" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="#fff" stop-opacity="0.75" />
-            <stop offset="1" stop-color="#fff" stop-opacity="0.15" />
-          </linearGradient>
-          <mask id="speed-mask">
-            <rect {width} {height} fill="url(#speed-fade)" />
-          </mask>
-        </defs>
-        <path d={downArea} fill="url(#speed-dots)" mask="url(#speed-mask)" />
-        <path d={downLine} fill="none" stroke="var(--chart-1)" stroke-width="2" />
-        <path d={upLine} fill="none" stroke="var(--chart-2)" stroke-width="2" />
-      </svg>
+      <div bind:this={strip} class="will-change-transform" style:width="{width + step}px">
+        <svg width={width + step} {height} class="block">
+          <defs>
+            <pattern id="speed-dots" width={DOTS} height={DOTS} patternUnits="userSpaceOnUse" patternTransform="translate({dots} 0)">
+              <circle cx="2" cy="2" r="1" fill="var(--chart-1)" />
+            </pattern>
+            <linearGradient id="speed-fade" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#fff" stop-opacity="0.75" />
+              <stop offset="1" stop-color="#fff" stop-opacity="0.15" />
+            </linearGradient>
+            <mask id="speed-mask">
+              <rect width={width + step} {height} fill="url(#speed-fade)" />
+            </mask>
+          </defs>
+          <path d={downArea} fill="url(#speed-dots)" mask="url(#speed-mask)" />
+          <path d={downLine} fill="none" stroke="var(--chart-1)" stroke-width="2" />
+          <path d={upLine} fill="none" stroke="var(--chart-2)" stroke-width="2" />
+        </svg>
+      </div>
     {/if}
   </div>
 

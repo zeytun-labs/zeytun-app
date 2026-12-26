@@ -1,5 +1,6 @@
 <script lang="ts">
   // Apps that used the network lately, as something to pick from.
+  import { slidingChoices } from "$lib/actions/sliding-highlight";
   import { WELL } from "$lib/components/servers/look";
   import Mark from "$lib/components/servers/mark.svelte";
   import { HugeiconsIcon } from "@hugeicons/svelte";
@@ -59,16 +60,16 @@
         />
       </label>
     {/if}
-    <div role="group" aria-label="Apps" class={filter === undefined ? "max-h-66 thin-scroll" : ""}>
+    <div use:slidingChoices role="group" aria-label="Apps" class={filter === undefined ? "max-h-66 thin-scroll" : ""}>
       {#each rows.slice(0, limit) as { app, match, name } (app.path || app.name)}
         {@const on = chosen?.kind === match.kind && chosen.value === match.value}
         <button
           type="button"
           aria-pressed={on}
           onclick={() => onpick(match, app)}
-          class="focus-visible:ring-ring flex h-11 w-full items-center gap-3 rounded-2xl px-3 text-start text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-inset {on
-            ? 'bg-primary-tint'
-            : 'hover:bg-muted/60'}"
+          class="focus-visible:ring-ring flex h-11 w-full items-center gap-3 rounded-2xl px-3 text-start text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-inset"
+data-item
+data-active={on || undefined}
         >
           <RuleIcon rule={match} />
           <span class="min-w-0 flex-1 truncate">{name}</span>

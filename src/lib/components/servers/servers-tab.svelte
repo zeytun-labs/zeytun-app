@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { slidingPills, slidingRows } from "$lib/actions/sliding-highlight";
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import { Add01Icon, InternetIcon } from "@hugeicons/core-free-icons";
   import { Button } from "$lib/components/ui/button";
@@ -69,15 +70,17 @@
 {:else}
   {#if filters.length > 2}
     <div class="bg-card sticky top-0 z-10 px-3 pb-3">
-      <div role="group" aria-label="Show servers from" class="bg-muted flex w-fit max-w-full gap-0.5 overflow-x-auto rounded-full p-1 [scrollbar-width:none]">
+      <div use:slidingPills role="group" aria-label="Show servers from" class="bg-muted flex w-fit max-w-full gap-0.5 overflow-x-auto rounded-full p-1 [scrollbar-width:none]">
         {#each filters as item (item.id)}
           <button
             type="button"
             aria-pressed={item.id === filter}
             onclick={() => (view.filter = item.id)}
-            class="focus-visible:ring-ring h-6.5 shrink-0 rounded-full px-3 text-xs outline-none focus-visible:ring-2 {item.id === filter
-              ? 'bg-primary-tint text-foreground font-medium'
+            class="focus-visible:ring-ring h-6.5 shrink-0 rounded-full px-3 text-xs font-medium outline-none transition-colors focus-visible:ring-2 data-[blob-on]:text-primary-foreground {item.id === filter
+              ? ''
               : 'text-muted-foreground hover:text-foreground'}"
+            data-item
+            data-active={item.id === filter || undefined}
           >
             {item.label} <span class="tabular-nums">{item.count}</span>
           </button>
@@ -85,32 +88,33 @@
       </div>
     </div>
   {/if}
-  {#each shown as { proxy, flag, name, from } (proxy.tag)}
-    <button
-      type="button"
-      data-row={proxy.tag}
-      aria-current={proxy.tag === selected}
-      onclick={() => (view.panel = { kind: "server", tag: proxy.tag })}
-      ondblclick={() => {
-        if (proxy.enabled) void view.use(proxy.tag);
-      }}
-      class="focus-visible:ring-ring flex h-11.5 w-full shrink-0 items-center gap-3 rounded-2xl px-3 text-start text-[13px] outline-none [contain-intrinsic-size:auto_46px] [content-visibility:auto] focus-visible:ring-2 focus-visible:ring-inset {proxy.tag ===
-      selected
-        ? 'bg-muted'
-        : 'hover:bg-muted/50'} {proxy.available ? '' : 'opacity-60'}"
-    >
-      <Flag {flag} />
-      <span class="flex min-w-0 flex-1 items-center gap-2">
-        <span class="truncate font-medium" title={name}>{name}</span>
-        <span class="text-muted-foreground shrink-0">{protocolLabel(proxy.protocol)}</span>
-        {#if proxy.tag === used}
-          <span class="bg-primary-tint shrink-0 rounded-full px-2 py-px text-[11px]">In use</span>
-        {/if}
-      </span>
-      <span class="text-muted-foreground w-28 shrink-0 truncate">{from}</span>
-      <span class="w-18 shrink-0 text-end"><Latency {proxy} /></span>
-    </button>
-  {:else}
-    <p class="text-muted-foreground py-16 text-center text-[13px]">Nothing matches “{query.trim()}”</p>
-  {/each}
+  <div use:slidingRows class="flex flex-col">
+    {#each shown as { proxy, flag, name, from } (proxy.tag)}
+      <button
+        type="button"
+        data-row={proxy.tag}
+        data-item
+        data-active={proxy.tag === selected || undefined}
+        aria-current={proxy.tag === selected}
+        onclick={() => (view.panel = { kind: "server", tag: proxy.tag })}
+        ondblclick={() => {
+          if (proxy.enabled) void view.use(proxy.tag);
+        }}
+        class="focus-visible:ring-ring flex h-11.5 w-full shrink-0 items-center gap-3 rounded-2xl px-3 text-start text-[13px] outline-none [contain-intrinsic-size:auto_46px] [content-visibility:auto] focus-visible:ring-2 focus-visible:ring-inset {proxy.available ? '' : 'opacity-60'}"
+      >
+        <Flag {flag} />
+        <span class="flex min-w-0 flex-1 items-center gap-2">
+          <span class="truncate font-medium" title={name}>{name}</span>
+          <span class="text-muted-foreground shrink-0">{protocolLabel(proxy.protocol)}</span>
+          {#if proxy.tag === used}
+            <span class="bg-primary-tint shrink-0 rounded-full px-2 py-px text-[11px]">In use</span>
+          {/if}
+        </span>
+        <span class="text-muted-foreground w-28 shrink-0 truncate">{from}</span>
+        <span class="w-18 shrink-0 text-end"><Latency {proxy} /></span>
+      </button>
+    {:else}
+      <p class="text-muted-foreground py-16 text-center text-[13px]">Nothing matches “{query.trim()}”</p>
+    {/each}
+  </div>
 {/if}

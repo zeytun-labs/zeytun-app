@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { slidingRows } from "$lib/actions/sliding-highlight";
   import { ComputerIcon, EthernetPortIcon, GlobeIcon, Search01Icon } from "@hugeicons/core-free-icons";
   import Nothing from "$lib/components/rules/nothing.svelte";
   import { defaultServer, isNearby, LOCAL_NAME } from "$lib/core/dns";
@@ -23,17 +24,16 @@
   );
 </script>
 
-<ul aria-label="DNS servers">
+<ul use:slidingRows aria-label="DNS servers">
   {#each rows as row (row.tag)}
     <li>
       <button
         type="button"
         aria-current={selected === row.tag ? "true" : undefined}
         onclick={() => (view.panel = { kind: "open", id: row.tag })}
-        class="focus-visible:ring-ring flex h-14 w-full items-center gap-3 rounded-2xl px-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset {selected ===
-        row.tag
-          ? 'bg-muted'
-          : 'hover:bg-muted/50'}"
+        class="focus-visible:ring-ring flex h-14 w-full items-center gap-3 rounded-2xl px-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset"
+        data-item
+        data-active={selected === row.tag || undefined}
       >
         <DnsIcon icon={row.icon} size="row" />
         <span class="min-w-0 flex-1">

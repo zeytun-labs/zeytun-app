@@ -22,7 +22,8 @@
       <span class="text-muted-foreground flex items-center leading-none">{WEEKDAYS[day]}</span>
       {#each row as bytes, hour (hour)}
         <span
-          class="rounded-[4px]"
+          class="pop-in rounded-[4px]"
+          style:animation-delay="{(hour + day) * 14}ms"
           style:background={LEVELS[heatLevel(bytes, peak)]}
           title="{WEEKDAYS[day]} {clock(hour)}: {bytes > 0 ? `usually ${formatBytes(bytes)}` : 'nothing'}"
         ></span>

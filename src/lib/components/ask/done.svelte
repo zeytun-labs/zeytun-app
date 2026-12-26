@@ -1,5 +1,6 @@
 <script lang="ts">
   // What was just answered, for a few seconds, with a way back.
+  import { enter } from "$lib/actions/enter";
   import ProcessIcon from "$lib/components/process-icon.svelte";
   import { placeName } from "$lib/components/rules/places";
   import { Button } from "$lib/components/ui/button";
@@ -29,10 +30,13 @@
   role="status"
   class="bg-card text-card-foreground border-border flex min-h-16.5 items-center gap-3 rounded-[20px] border p-3.5 shadow-[0_6px_14px_rgb(0_0_0/0.28)]"
 >
-  <ProcessIcon name={first?.name} path={first?.path} class="size-8 shrink-0" />
-  <div class="min-w-0 flex-1">
-    <p class="truncate text-[13px] font-medium">{answeredText(answered, placeName(answered.to))}</p>
-    <p class="text-muted-foreground truncate text-xs">{problem || note}</p>
+  <!-- The next answer takes the place of this one. -->
+  <div class="flex min-w-0 flex-1 items-center gap-3" use:enter={{ key: `${first?.path} ${answered.to}` }}>
+    <ProcessIcon name={first?.name} path={first?.path} class="size-8 shrink-0" />
+    <div class="min-w-0 flex-1">
+      <p class="truncate text-[13px] font-medium">{answeredText(answered, placeName(answered.to))}</p>
+      <p class="text-muted-foreground truncate text-xs">{problem || note}</p>
+    </div>
   </div>
   {#if answered.can_undo}
     <Button

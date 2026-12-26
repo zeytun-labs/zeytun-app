@@ -2,6 +2,7 @@
   import type { Snippet } from "svelte";
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import { ArrowLeft02Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
+  import { enter } from "$lib/actions/enter";
   import HomeCard from "$lib/components/home/home-card.svelte";
   import { Button } from "$lib/components/ui/button";
 
@@ -14,6 +15,7 @@
     onback,
     onclose,
     children,
+    swap,
   }: {
     title: string;
     subtitle?: string;
@@ -23,11 +25,13 @@
     onback?: () => void;
     onclose?: () => void;
     children?: Snippet;
+    /** What is shown, for panels that stay while it changes. */
+    swap?: string;
   } = $props();
 </script>
 
 <HomeCard label={title} class="h-full min-h-0 overflow-hidden">
-  <header class="flex shrink-0 items-center gap-3 px-6 pt-6 pb-4">
+  <header use:enter={{ key: swap, y: 6 }} class="flex shrink-0 items-center gap-3 px-6 pt-6 pb-4">
     {#if onback}
       <Button variant="ghost" size="icon-sm" class="-ms-2" aria-label="Back" onclick={onback}>
         <HugeiconsIcon icon={ArrowLeft02Icon} />
@@ -47,7 +51,7 @@
       </Button>
     {/if}
   </header>
-  <div class="flex min-h-0 flex-1 flex-col gap-5 thin-scroll ps-6 pe-4 pb-6">
+  <div use:enter={{ key: swap, y: 12, delay: 40 }} class="flex min-h-0 flex-1 flex-col gap-5 thin-scroll ps-6 pe-4 pb-6">
     {@render children?.()}
   </div>
   {#if footer}

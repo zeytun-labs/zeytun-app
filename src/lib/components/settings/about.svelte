@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CopyMark from "$lib/components/copy-mark.svelte";
   import { onMount } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
@@ -7,11 +8,9 @@
   import {
     Alert02Icon,
     ArrowRight02Icon,
-    Copy01Icon,
     Link01Icon,
     RefreshIcon,
     Route01Icon,
-    Tick02Icon,
   } from "@hugeicons/core-free-icons";
   import LogoIcon from "$lib/components/logo-icon.svelte";
   import { Button } from "$lib/components/ui/button";
@@ -95,8 +94,7 @@
       </Button>
     {/if}
     <Button variant="secondary" disabled={versions.length === 0} onclick={() => void copyDetails()}>
-      {#if copied}<HugeiconsIcon icon={Tick02Icon} />{:else}<HugeiconsIcon icon={Copy01Icon} />{/if}
-      {copied ? "Copied" : "Copy details"}
+      <CopyMark {copied} label="Copy details" iconClass="" />
     </Button>
   </div>
 </div>

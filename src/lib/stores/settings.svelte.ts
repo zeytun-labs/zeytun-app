@@ -2,6 +2,7 @@ import { enable, isEnabled, disable } from '@tauri-apps/plugin-autostart';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { coreSetHideOnClose, nightReportSet } from '$lib/core/api';
 import type { OpenAs } from '$lib/power';
+import { isPetChoice, type PetChoice } from '$lib/components/pet/sprites';
 
 export const SETTINGS_STORAGE_KEY = "zeytun-settings";
 
@@ -32,6 +33,8 @@ export interface Settings {
   wrappedMonthly: boolean;
   wrappedYearly: boolean;
   hideSitesWhenSharing: boolean;
+  /** Who sits on the box under the power button. */
+  pet: PetChoice;
   settingsVersion: number;
 }
 
@@ -57,6 +60,7 @@ export const defaultSettings: Settings = {
   wrappedMonthly: true,
   wrappedYearly: true,
   hideSitesWhenSharing: true,
+  pet: "fox",
   settingsVersion: SETTINGS_VERSION,
 };
 
@@ -76,6 +80,7 @@ export function migrateSettings(stored: Partial<Settings>): Settings {
   if (settings.internetTestUrl === "google.com") {
     settings.internetTestUrl = defaultSettings.internetTestUrl;
   }
+  if (!isPetChoice(settings.pet)) settings.pet = defaultSettings.pet;
   settings.settingsVersion = SETTINGS_VERSION;
   return settings;
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { slidingRows } from "$lib/actions/sliding-highlight";
   import { goto } from "$app/navigation";
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import { ArrowDown02Icon, ArrowRight02Icon, Link04Icon, PencilEdit02Icon } from "@hugeicons/core-free-icons";
@@ -93,17 +94,19 @@
   {#if unknown}
     <p class="text-destructive mt-2 px-1 text-xs" role="status">This is not a link Zeytun knows.</p>
   {/if}
-  <div class="bg-background mt-5 rounded-[20px] p-1">
+  <div use:slidingRows class="bg-background mt-5 rounded-[20px] p-1">
     <button
       type="button"
+      data-item
       onclick={() => profileDialogs.show({ kind: "import" })}
-      class="hover:bg-muted/60 focus-visible:ring-ring flex h-15 w-full items-center gap-3 rounded-2xl px-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset"
+      class="focus-visible:ring-ring flex h-15 w-full items-center gap-3 rounded-2xl px-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset"
     >
       {@render way(ArrowDown02Icon, "Import a profile", "A .zeytun.json file from another computer")}
     </button>
     <a
+      data-item
       href="/policy?add=hand"
-      class="hover:bg-muted/60 focus-visible:ring-ring flex h-15 w-full items-center gap-3 rounded-2xl px-3 outline-none focus-visible:ring-2 focus-visible:ring-inset"
+      class="focus-visible:ring-ring flex h-15 w-full items-center gap-3 rounded-2xl px-3 outline-none focus-visible:ring-2 focus-visible:ring-inset"
     >
       {@render way(PencilEdit02Icon, "Enter a server by hand", "Address, port and password")}
     </a>

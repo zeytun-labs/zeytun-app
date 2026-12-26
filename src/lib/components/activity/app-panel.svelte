@@ -8,6 +8,7 @@
     EthernetPortIcon,
   } from "@hugeicons/core-free-icons";
   import ProcessIcon from "$lib/components/process-icon.svelte";
+  import Rolling from "$lib/components/rolling.svelte";
   import Panel from "$lib/components/servers/panel.svelte";
   import { Button } from "$lib/components/ui/button";
   import { coreGetAppSites } from "$lib/core/api";
@@ -54,7 +55,7 @@
       {label}
     </div>
     <div class="mt-0.5 truncate text-xl leading-7 font-semibold tracking-tight tabular-nums">
-      {formatSpeed(value)}
+      <Rolling value={formatSpeed(value)} />
     </div>
   </div>
 {/snippet}
@@ -67,7 +68,7 @@
   </span>
 {/snippet}
 
-<Panel title={app.title} subtitle={app.open.length > 0 ? countOf(app.open.length, "connection") : "No connections"}>
+<Panel swap={app.name} title={app.title} subtitle={app.open.length > 0 ? countOf(app.open.length, "connection") : "No connections"}>
   {#snippet icon()}<ProcessIcon name={app.name} path={app.path} class="size-10 shrink-0" />{/snippet}
 
   <div class="flex gap-4">

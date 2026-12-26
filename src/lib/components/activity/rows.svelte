@@ -2,6 +2,9 @@
   // A long list that changes every second. Only the rows around the visible
   // part are in the page, and what you are reading stays in its place when
   // new rows arrive above it.
+  import { prefersReducedMotion } from "svelte/motion";
+  import { flip } from "svelte/animate";
+  import { SLIDE_MS, slidingRows } from "$lib/actions/sliding-highlight";
   import type { Snippet } from "svelte";
   import { rowWindow } from "$lib/utils/row-window";
 
@@ -66,6 +69,27 @@
     if (moved !== 0) viewport.scrollTop += moved * rowHeight;
   });
 
+  // At the top of the list rows move over for new ones. Further down the list
+  // keeps its place instead, so there is nothing to see.
+  const travels = $derived(scrollTop <= 0 && !prefersReducedMotion.current);
+
+  /** Everything the list had a moment ago, on screen or not. */
+  let known: Set<string> | null = null;
+  $effect(() => {
+    const ids = new Set(items.map(id));
+    // Rows of this update have to compare with the one before it.
+    const timer = setTimeout(() => (known = ids));
+    return () => clearTimeout(timer);
+  });
+  /** A row that is really new slides in; one that scrolled into view does not. */
+  const arrive = (key: string) => (node: HTMLElement) => {
+    if (!known || known.has(key) || prefersReducedMotion.current) return;
+    node.animate([{ opacity: 0, transform: "translateX(-14px)" }, { opacity: 1, transform: "none" }], {
+      duration: 320,
+      easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+    });
+  };
+
   function handleKey(event: KeyboardEvent) {
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (!step || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -84,20 +108,20 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div bind:this={list} role="list" aria-label={label} onkeydown={handleKey}>
+<div bind:this={list} use:slidingRows role="list" aria-label={label} onkeydown={handleKey}>
   <div aria-hidden="true" style:height="{range.start * rowHeight}px"></div>
   {#each items.slice(range.start, range.end) as item (id(item))}
     {@const key = id(item)}
-    <div role="listitem" style:height="{rowHeight}px">
+    <div animate:flip={{ duration: travels ? SLIDE_MS : 0 }} role="listitem" style:height="{rowHeight}px">
       <button
         type="button"
         data-row={key}
         aria-current={selected === key ? "true" : undefined}
         onclick={() => onselect(key)}
-        class="focus-visible:ring-ring flex h-full w-full items-center gap-3 rounded-2xl px-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset {selected ===
-        key
-          ? 'bg-muted'
-          : 'hover:bg-muted/50'}"
+        class="focus-visible:ring-ring flex h-full w-full items-center gap-3 rounded-2xl px-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset"
+        data-item
+        data-active={selected === key || undefined}
+        {@attach arrive(key)}
       >
         {@render row(item)}
       </button>

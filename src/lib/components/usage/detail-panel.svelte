@@ -123,6 +123,7 @@
 {/snippet}
 
 <Panel
+  swap="{tab} {row.id}"
   title={row.title}
   subtitle="{formatBytes(row.server + row.direct)} in {monthLabel(data.month, data.at)}"
   footer={tab === "groups" ? undefined : footer}

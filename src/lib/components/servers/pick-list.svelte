@@ -1,6 +1,7 @@
 <script lang="ts">
   // One list for "pick one" and "pick several". Rows stay plain so a
   // subscription with hundreds of servers opens at once.
+  import { slidingChoices } from "$lib/actions/sliding-highlight";
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import { Search01Icon } from "@hugeicons/core-free-icons";
   import { groupName, wayInfo, wayOf } from "$lib/core/groups";
@@ -75,7 +76,7 @@
       />
     </label>
   {/if}
-  <div role={several ? "group" : "radiogroup"} aria-label={label}>
+  <div use:slidingChoices role={several ? "group" : "radiogroup"} aria-label={label}>
     {#each shown as row (row.tag)}
       {@const on = chosen(row.tag)}
       {#if onpick}
@@ -84,18 +85,21 @@
           role={several ? "checkbox" : "radio"}
           aria-checked={on}
           onclick={() => onpick(row.tag)}
-          class="focus-visible:ring-ring flex h-11 w-full items-center gap-3 rounded-2xl px-3 text-[13px] outline-none [contain-intrinsic-size:auto_44px] [content-visibility:auto] focus-visible:ring-2 focus-visible:ring-inset {on
+          class="focus-visible:ring-ring flex h-11 w-full items-center gap-3 rounded-2xl px-3 text-[13px] transition-colors outline-none [contain-intrinsic-size:auto_44px] [content-visibility:auto] focus-visible:ring-2 focus-visible:ring-inset {several &&
+          on
             ? 'bg-primary-tint'
-            : 'hover:bg-muted/60'}"
+            : ''}"
+          data-item
+          data-active={(!several && on) || undefined}
         >
           {@render content(row)}
           <Mark {on} />
         </button>
       {:else}
         <div
-          class="flex h-11 items-center gap-3 rounded-2xl px-3 text-[13px] [contain-intrinsic-size:auto_44px] [content-visibility:auto] {on
-            ? 'bg-primary-tint'
-            : ''}"
+          class="flex h-11 items-center gap-3 rounded-2xl px-3 text-[13px] [contain-intrinsic-size:auto_44px] [content-visibility:auto]"
+          data-item
+          data-active={on || undefined}
         >
           {@render content(row)}
         </div>

@@ -6,6 +6,7 @@
   import { buildUsage, usageQuery, type UsagePeriod } from "$lib/usage";
   import { cn, formatBytes } from "$lib/utils";
   import ProcessIcon from "$lib/components/process-icon.svelte";
+  import Rolling from "$lib/components/rolling.svelte";
   import HomeCard from "./home-card.svelte";
 
   // The backend writes usage to disk every 30 seconds.
@@ -76,7 +77,7 @@
   <div class="flex shrink-0 items-center justify-between">
     <div class="flex items-baseline gap-2">
       <span class="text-[28px] leading-8 font-semibold tracking-tight tabular-nums">
-        {total.toString()}
+        <Rolling value={total.toString()} />
       </span>
       <span class="text-muted-foreground text-[13px]">
         {shown ? shown.label : period === "today" ? "today" : "this month"}
@@ -133,20 +134,21 @@
           <div
             role="presentation"
             class={cn(
-              "relative flex flex-1 flex-col items-center justify-end gap-0.5 transition-opacity",
+              "grow-y relative flex flex-1 flex-col items-center justify-end gap-0.5 transition-opacity",
               hovered !== null && hovered !== i && "opacity-40",
             )}
+            style:animation-delay="{i * 16}ms"
             onpointerenter={() => (hovered = bar.future ? null : i)}
           >
             {#if bar.direct > 0}
               <div
-                class="direct-bar border-chart-2 min-h-1 w-[68%] max-w-5 rounded-[5px] border"
+                class="direct-bar border-chart-2 min-h-1 w-[68%] max-w-5 rounded-[5px] border transition-[height] duration-500"
                 style="height: {(bar.direct / peak) * 96}%"
               ></div>
             {/if}
             {#if bar.server > 0}
               <div
-                class="bg-chart-1 min-h-0.75 w-[68%] max-w-5 rounded-[5px]"
+                class="bg-chart-1 min-h-0.75 w-[68%] max-w-5 rounded-[5px] transition-[height] duration-500"
                 style="height: {(bar.server / peak) * 96}%"
               ></div>
             {/if}

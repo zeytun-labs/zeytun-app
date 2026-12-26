@@ -21,11 +21,6 @@ pub const GRPC_API_PORT: u16 = 19999;
 pub const GRPC_API_PORT: u16 = 9999;
 
 #[cfg(all(debug_assertions, not(feature = "updater-lab")))]
-pub const GRPC_API_ENDPOINT: &str = "http://127.0.0.1:19999";
-#[cfg(all(not(debug_assertions), not(feature = "updater-lab")))]
-pub const GRPC_API_ENDPOINT: &str = "http://127.0.0.1:9999";
-
-#[cfg(all(debug_assertions, not(feature = "updater-lab")))]
 pub const DEFAULT_MIXED_PORT: u16 = 16060;
 #[cfg(all(not(debug_assertions), not(feature = "updater-lab")))]
 pub const DEFAULT_MIXED_PORT: u16 = 6060;
@@ -71,8 +66,6 @@ pub fn unix_millis() -> i64 {
 pub const CLASH_API_PORT: u16 = 29090;
 #[cfg(feature = "updater-lab")]
 pub const GRPC_API_PORT: u16 = 29999;
-#[cfg(feature = "updater-lab")]
-pub const GRPC_API_ENDPOINT: &str = "http://127.0.0.1:29999";
 #[cfg(feature = "updater-lab")]
 pub const DEFAULT_MIXED_PORT: u16 = 26060;
 #[cfg(feature = "updater-lab")]

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { prefersReducedMotion } from "svelte/motion";
+  import { slide } from "svelte/transition";
   import ConnectCard from "$lib/components/home/connect-card.svelte";
   import ServerCard from "$lib/components/home/server-card.svelte";
   import FirstServers from "$lib/components/home/first-servers.svelte";
@@ -23,7 +25,7 @@
     {:else}
       <ServerCard />
       {#if live}
-        <SpeedCard />
+        <div class="shrink-0" transition:slide={{ duration: prefersReducedMotion.current ? 0 : 320 }}><SpeedCard /></div>
       {/if}
       <UsageCard />
     {/if}

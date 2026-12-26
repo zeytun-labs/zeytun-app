@@ -34,18 +34,7 @@ export const appToast = {
     const toastOpts: ExternalToast = { ...options, description };
 
     if (!toastOpts.action && (options?.copyable || (description && description.length > 40))) {
-      const copyPayload = description ? `${title}: ${description}` : title;
-      toastOpts.action = {
-        label: "Copy",
-        onClick: async () => {
-          try {
-            await writeText(copyPayload);
-            toast.success("Copied to clipboard");
-          } catch {
-            // ignore clipboard failure
-          }
-        },
-      };
+      return errorWithCopy(title, toastOpts, description ? `${title}: ${description}` : title);
     }
 
     return toast.error(title, toastOpts);
@@ -59,3 +48,37 @@ export const appToast = {
     return toast.info(message, options);
   },
 };
+
+/**
+ * An error toast with a copy button that confirms in place: clicking it keeps
+ * the toast open and turns the button into "Copied", instead of stacking a
+ * second "Copied" toast on top.
+ */
+export function errorWithCopy(
+  title: string,
+  options: ExternalToast,
+  text: string | (() => Promise<string>),
+  label = "Copy",
+) {
+  const id = options.id ?? `copy-${Math.random().toString(36).slice(2)}`;
+  const show = (copied: boolean) =>
+    toast.error(title, {
+      ...options,
+      id,
+      action: {
+        label: copied ? "Copied" : label,
+        onClick: async (event) => {
+          // Sonner closes the toast after its action unless this is called.
+          event.preventDefault();
+          if (copied) return;
+          try {
+            await writeText(typeof text === "string" ? text : await text());
+            show(true);
+          } catch {
+            show(false);
+          }
+        },
+      },
+    });
+  return show(false);
+}

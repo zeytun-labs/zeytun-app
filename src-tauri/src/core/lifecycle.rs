@@ -153,6 +153,9 @@ impl CoreLifecycle {
             .compile(&profile_model)
             .map_err(|e| format!("compile failed: {}", e))?;
 
+        // A port another program holds would stop the core from starting.
+        crate::core::control_ports::choose(&runtime_profile.inbound_mode.mixed.listen);
+
         let config = self
             .config_builder
             .build(&runtime_profile, &profile.outbound_mode)?;
@@ -360,16 +363,22 @@ impl CoreLifecycle {
         self.clash_api.as_ref()
     }
 
-    /// Compile + write config to disk without SIGHUP (live_rules bake for next restart).
+    /// Compile + write config to disk without SIGHUP (live_rules bake for next
+    /// restart). `fresh_start` is set when this pre-stages a start (no core of
+    /// ours holds the control ports), so taken ports may be swapped.
     pub fn write_config_only(
         &mut self,
         profile: &ZeytunCore,
+        fresh_start: bool,
     ) -> Result<std::path::PathBuf, String> {
         let profile_model = ProfileConverter::convert(profile);
         let runtime_profile = self
             .compiler
             .compile(&profile_model)
             .map_err(|e| format!("compile failed: {}", e))?;
+        if fresh_start {
+            crate::core::control_ports::choose(&runtime_profile.inbound_mode.mixed.listen);
+        }
         let config = self
             .config_builder
             .build(&runtime_profile, &profile.outbound_mode)?;

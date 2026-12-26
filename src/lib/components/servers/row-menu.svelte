@@ -4,7 +4,6 @@
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import {
     CheckIcon,
-    Copy01Icon,
     DashboardSpeed02Icon,
     Delete02Icon,
     InformationCircleIcon,
@@ -19,11 +18,22 @@
   import { profileStore } from "$lib/stores/profile.svelte";
   import { subscriptionsStore } from "$lib/stores/subscriptions.svelte";
   import { serversView as view } from "./view.svelte";
+  import CopyMark from "$lib/components/copy-mark.svelte";
+  import { useCopied } from "$lib/composables/use-copied.svelte";
+  import { coreProxyExportLink } from "$lib/core/api";
 
   let { children }: { children: Snippet } = $props();
 
   /** Tag of a server or group, or id of a subscription. */
   let target = $state<string | null>(null);
+  let open = $state(false);
+  const clip = useCopied();
+
+  /** The menu stays up for a moment so "Copied" can be seen, then closes. */
+  async function copyLink(text: () => Promise<string> | string) {
+    if (await clip.copy(text, "Couldn't copy the link")) setTimeout(() => (open = false), 700);
+    else open = false;
+  }
 
   const proxy = $derived(profileStore.proxies.find((p) => p.tag === target));
   const policy = $derived(profileStore.profile?.policies.find((p) => p.tag === target));
@@ -45,6 +55,12 @@
   </ContextMenu.Item>
 {/snippet}
 
+{#snippet copyItem(text: () => Promise<string> | string)}
+  <ContextMenu.Item closeOnSelect={false} onclick={() => void copyLink(text)}>
+    <CopyMark copied={clip.copied} label="Copy link" iconClass="" />
+  </ContextMenu.Item>
+{/snippet}
+
 {#snippet remove(run: () => void)}
   <ContextMenu.Separator />
   <ContextMenu.Item variant="destructive" onclick={run}>
@@ -53,7 +69,7 @@
   </ContextMenu.Item>
 {/snippet}
 
-<ContextMenu.Root>
+<ContextMenu.Root bind:open>
   <ContextMenu.Trigger>
     {#snippet child({ props })}
       <div {...props} class="flex min-h-full flex-col">
@@ -76,7 +92,7 @@
         {:else}
           {@render item(PencilEdit02Icon, "Edit", () => (view.panel = { kind: "server-edit", tag }))}
         {/if}
-        {@render item(Copy01Icon, "Copy link", () => void view.copyServerLink(tag))}
+        {@render copyItem(() => coreProxyExportLink(tag))}
         {@render item(QrCodeIcon, "Show as a code", () => (view.panel = { kind: "server-share", tag }))}
       {/if}
       {@render remove(() => void view.deleteServer(tag, splitFlag(proxy.title).name))}
@@ -96,7 +112,7 @@
         {@render item(InformationCircleIcon, "What changed", () => (view.panel = { kind: "subscription-changes", id }))}
       {/if}
       {@render item(PencilEdit02Icon, "Edit", () => (view.panel = { kind: "subscription-edit", id }))}
-      {@render item(Copy01Icon, "Copy link", () => void view.copyText(source.settings.url))}
+      {@render copyItem(() => source.settings.url)}
       {@render item(QrCodeIcon, "Show as a code", () => (view.panel = { kind: "subscription-share", id }))}
       {@render remove(() => (view.panel = { kind: "subscription-delete", id }))}
     {/if}

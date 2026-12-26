@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { slidingChoices } from "$lib/actions/sliding-highlight";
   import { WELL, FIELD } from "$lib/components/servers/look";
   import Mark from "$lib/components/servers/mark.svelte";
   import Panel from "$lib/components/servers/panel.svelte";
@@ -70,7 +71,7 @@
     <div>
       <h3 class="mb-2.5 text-[13px] font-medium">Kind</h3>
       <div class={WELL}>
-        <div role="radiogroup" aria-label="Kind">
+        <div use:slidingChoices role="radiogroup" aria-label="Kind">
           {#each kinds as kind (kind.protocol)}
             {@const on = kind.protocol === protocol}
             <button
@@ -78,9 +79,9 @@
               role="radio"
               aria-checked={on}
               onclick={() => !on && pick(kind.protocol)}
-              class="focus-visible:ring-ring flex min-h-12.5 w-full items-center gap-3 rounded-2xl px-3.5 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset {on
-                ? 'bg-primary-tint'
-                : 'hover:bg-muted/60'}"
+              class="focus-visible:ring-ring flex min-h-12.5 w-full items-center gap-3 rounded-2xl px-3.5 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset"
+data-item
+data-active={on || undefined}
             >
               <span class="min-w-0 flex-1">
                 <span class="block text-[13px]">{kind.label}</span>

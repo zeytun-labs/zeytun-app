@@ -154,6 +154,57 @@
   }
 }
 
+/* Charts draw themselves when they appear. */
+@utility grow-y {
+  transform-origin: bottom;
+  animation: grow-y 600ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+@utility reveal-x {
+  animation: reveal-x 900ms cubic-bezier(0.65, 0, 0.35, 1) backwards;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+@utility pop-in {
+  animation: pop-in 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+@utility settle-in {
+  animation: settle-in 420ms ease-out backwards;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+@keyframes settle-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes grow-y {
+  from {
+    transform: scaleY(0);
+  }
+}
+@keyframes reveal-x {
+  from {
+    clip-path: inset(-12px 100% -12px -12px);
+  }
+  to {
+    clip-path: inset(-12px);
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

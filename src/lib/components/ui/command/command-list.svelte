@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Command as CommandPrimitive } from "bits-ui";
+	import { slidingHighlight } from "$lib/actions/sliding-highlight";
 	import { cn } from "$lib/utils.js";
 
 	let {
@@ -7,6 +8,16 @@
 		class: className,
 		...restProps
 	}: CommandPrimitive.ListProps = $props();
+
+	$effect(() => {
+		if (!ref) return;
+		return slidingHighlight(ref, {
+			items: '[data-slot="command-item"]',
+			hover: "bg-muted",
+			radius: "rounded-sm",
+			behind: true,
+		}).destroy;
+	});
 </script>
 
 <CommandPrimitive.List

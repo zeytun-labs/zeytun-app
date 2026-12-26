@@ -6,6 +6,7 @@ import {
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { settingsStore } from "$lib/stores/settings.svelte";
 import { errorMessage } from "$lib/errors";
+import { playSound } from "$lib/sounds";
 
 type TestState = "Idle" | "Testing" | "Completed" | "Error";
 
@@ -35,6 +36,7 @@ class StunTestStore {
 
         if (event.payload.isFinal) {
           this.testState = event.payload.error ? "Error" : "Completed";
+          playSound(event.payload.error ? "error" : "success");
           this.#cleanup();
         } else if (event.payload.error) {
           this.testState = "Error";

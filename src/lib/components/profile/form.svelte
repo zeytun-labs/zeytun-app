@@ -78,7 +78,7 @@
     aria-label={value ? value.replace(/\d*Icon$/, "").replace(/([a-z])([A-Z])/g, "$1 $2") : "First letter"}
     tabindex={on ? 0 : -1}
     onclick={() => (icon = value)}
-    class="focus-visible:ring-ring flex h-13 items-center justify-center rounded-2xl border-[1.5px] outline-none focus-visible:ring-2 {on
+    class="focus-visible:ring-ring flex h-13 items-center justify-center rounded-2xl border-[1.5px] transition-colors outline-none focus-visible:ring-2 {on
       ? 'border-primary bg-primary-tint'
       : 'bg-muted hover:bg-chart-5 border-transparent'}"
   >

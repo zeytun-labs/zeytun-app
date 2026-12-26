@@ -1,5 +1,6 @@
 <script lang="ts">
   // "Where should it go?": every group, Direct and Block.
+  import { slidingChoices } from "$lib/actions/sliding-highlight";
   import Dot from "$lib/components/rules/dot.svelte";
   import { groupTags, placeHint, placeName } from "$lib/components/rules/places";
   import { WELL } from "$lib/components/servers/look";
@@ -14,7 +15,7 @@
   const tags = $derived([...new Set([...groupTags(), "direct", "block"])]);
 </script>
 
-<div role="radiogroup" aria-label="Where should it go?" class="{WELL} thin-scroll max-h-[21rem]">
+<div use:slidingChoices role="radiogroup" aria-label="Where should it go?" class="{WELL} thin-scroll max-h-[21rem]">
   {#each tags as tag (tag)}
     {@const on = tag === value}
     <button
@@ -22,9 +23,9 @@
       role="radio"
       aria-checked={on}
       onclick={() => onpick(tag)}
-      class="focus-visible:ring-ring flex min-h-13 w-full items-center gap-3 rounded-2xl px-3.5 py-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset {on
-        ? 'bg-primary-tint'
-        : 'hover:bg-muted/60'}"
+      class="focus-visible:ring-ring flex min-h-13 w-full items-center gap-3 rounded-2xl px-3.5 py-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset"
+data-item
+data-active={on || undefined}
     >
       <Dot to={tag} />
       <span class="min-w-0 flex-1">

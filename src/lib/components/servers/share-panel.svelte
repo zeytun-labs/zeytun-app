@@ -1,15 +1,19 @@
 <script lang="ts">
-  import { renderSVG } from "uqr";
   import { HugeiconsIcon } from "@hugeicons/svelte";
-  import { Alert02Icon, Copy01Icon, Download04Icon, Link04Icon } from "@hugeicons/core-free-icons";
+  import { Alert02Icon, Download04Icon, Link04Icon } from "@hugeicons/core-free-icons";
   import { Button } from "$lib/components/ui/button";
   import { coreProxyExportLink } from "$lib/core/api";
+  import { qrArt, qrSvg } from "$lib/core/qr";
   import { splitFlag } from "$lib/core/server-view";
   import { errorMessage } from "$lib/errors";
   import { appToast } from "$lib/toast";
   import Flag from "./flag.svelte";
   import Panel from "./panel.svelte";
-  import { serversView as view } from "./view.svelte";
+  import QrCode from "./qr-code.svelte";
+  import CopyMark from "$lib/components/copy-mark.svelte";
+  import { useCopied } from "$lib/composables/use-copied.svelte";
+
+  const clip = useCopied();
 
   let {
     title,
@@ -41,21 +45,21 @@
   });
   const link = $derived(url ?? exported);
 
-  const svg = $derived.by(() => {
-    if (!link) return "";
+  const art = $derived.by(() => {
+    if (!link) return null;
     try {
-      return renderSVG(link, { whiteColor: "#ffffff", blackColor: "#0c0c09", border: 3 });
+      return qrArt(link);
     } catch {
-      return "";
+      return null;
     }
   });
 
-  /** Fixed black on white in both themes: phones can't read a tinted code. */
+  /** Always the light look: the picture may be opened or printed anywhere. */
   async function saveImage() {
+    if (!art) return;
     const size = 1024;
     const image = new Image();
-    const source = svg.replace("<svg ", `<svg width="${size}" height="${size}" `);
-    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(source)}`;
+    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(qrSvg(art, size))}`;
     try {
       await image.decode();
       const canvas = document.createElement("canvas");
@@ -85,18 +89,14 @@
     {/if}
   {/snippet}
 
-  {#if problem || (link && !svg)}
+  {#if problem || (link && !art)}
     <p class="bg-destructive-tint text-destructive rounded-2xl px-4 py-3 text-[13px] leading-5">
       {problem ?? "This link is too long for a code. Copy it instead."}
     </p>
+  {:else if art}
+    <QrCode {art} label="Code for {label.name}" />
   {:else}
-    <div
-      role="img"
-      aria-label="Code for {label.name}"
-      class="mx-auto aspect-square w-full max-w-80 overflow-hidden rounded-[28px] bg-white p-3 [&_svg]:size-full"
-    >
-      {@html svg}
-    </div>
+    <div class="bg-muted mx-auto aspect-square w-full max-w-80 rounded-[28px]"></div>
   {/if}
   <p class="text-muted-foreground flex items-center gap-2.5 px-1 text-xs">
     <HugeiconsIcon icon={Alert02Icon} class="size-4.5 shrink-0" />
@@ -104,11 +104,10 @@
   </p>
 
   {#snippet footer()}
-    <Button size="lg" disabled={!link} onclick={() => link && void view.copyText(link)}>
-      <HugeiconsIcon icon={Copy01Icon} />
-      Copy link
+    <Button size="lg" disabled={!link} onclick={() => link && void clip.copy(link, "Couldn't copy the link")}>
+      <CopyMark copied={clip.copied} label="Copy link" iconClass="" />
     </Button>
-    <Button variant="secondary" size="lg" disabled={!svg} onclick={() => void saveImage()}>
+    <Button variant="secondary" size="lg" disabled={!art} onclick={() => void saveImage()}>
       <HugeiconsIcon icon={Download04Icon} />
       Save as an image
     </Button>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { slidingRows } from "$lib/actions/sliding-highlight";
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import {
     ArrowRight02Icon,
@@ -52,8 +53,9 @@
   <button
     type="button"
     disabled={!onclick}
+    data-item
     onclick={() => onclick?.()}
-    class="focus-visible:ring-ring hover:bg-muted/50 flex h-14 w-full items-center gap-3 rounded-2xl px-3 text-start text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50"
+    class="focus-visible:ring-ring flex h-14 w-full items-center gap-3 rounded-2xl px-3 text-start text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50"
   >
     <span class="bg-muted flex size-8 shrink-0 items-center justify-center rounded-[10px]">
       <HugeiconsIcon {icon} class="text-muted-foreground size-4.5" />
@@ -70,7 +72,7 @@
 {/snippet}
 
 <div class="flex min-h-0 flex-1 flex-col">
-  <div class="min-h-0 flex-1 thin-scroll ps-3 pe-1 pb-3">
+  <div use:slidingRows class="min-h-0 flex-1 thin-scroll ps-3 pe-1 pb-3">
     <h2 class="text-muted-foreground px-3 pt-1 pb-1.5 text-xs">Your nights</h2>
     {#each nights as night (night.id)}
       {@render row(Moon02Icon, nightTitle(night, data.at), nightHint(night), night.bytes, () =>

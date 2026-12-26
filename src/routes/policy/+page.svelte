@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { enter } from "$lib/actions/enter";
   import { onMount } from "svelte";
   import { page } from "$app/state";
   import { HugeiconsIcon } from "@hugeicons/svelte";
@@ -11,6 +12,7 @@
   } from "@hugeicons/core-free-icons";
   import HomeCard from "$lib/components/home/home-card.svelte";
   import RestartBar from "$lib/components/restart-bar.svelte";
+  import SideColumn from "$lib/components/side-column.svelte";
   import AddServer from "$lib/components/servers/add-server.svelte";
   import GroupForm from "$lib/components/servers/group-form.svelte";
   import GroupPanel from "$lib/components/servers/group-panel.svelte";
@@ -203,7 +205,7 @@
       </div>
     </div>
 
-    <div class="min-h-0 flex-1 thin-scroll ps-3 pe-1 pb-3">
+    <div use:enter={{ key: view.tab, at: TABS.findIndex((tab) => tab.id === view.tab) }} class="min-h-0 flex-1 thin-scroll ps-3 pe-1 pb-3">
       <RowMenu>
         {#if view.tab === "groups"}
           <GroupsTab {query} {selected} live={picks.live} />
@@ -224,8 +226,8 @@
     <RestartBar />
   </HomeCard>
 
-  {#if panel}
-    <div class="h-full w-[clamp(20rem,34vw,24.5rem)] shrink-0">
+  <SideColumn open={!!panel}>
+    {#if panel}
       {#if panel.kind === "group-new"}
         <GroupForm />
       {:else if panel.kind === "server-add"}
@@ -286,6 +288,6 @@
           {/key}
         {/if}
       {/if}
-    </div>
-  {/if}
+    {/if}
+  </SideColumn>
 </div>

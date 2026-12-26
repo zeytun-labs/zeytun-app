@@ -348,7 +348,7 @@ impl CoreManager {
             .profile_snapshot(&self.profile.id)
             .map_err(|e| e.to_string())?;
         snapshot.session_rules.clear();
-        self.lifecycle.write_config_only(&snapshot)
+        self.lifecycle.write_config_only(&snapshot, true)
     }
 
     fn start_snapshot(&mut self) -> Result<(), String> {
@@ -1542,7 +1542,7 @@ impl CoreManager {
             return Ok(());
         }
         self.lifecycle
-            .write_config_only(&self.profile)
+            .write_config_only(&self.profile, false)
             .map_err(crate::error::CommandError::Internal)?;
         Ok(())
     }

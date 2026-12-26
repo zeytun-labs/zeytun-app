@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { slidingRows } from "$lib/actions/sliding-highlight";
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import { DEFAULT_POLICY_TAG } from "$lib/core/constants";
   import { currentServer } from "$lib/core/current-server";
@@ -66,32 +67,31 @@
   const inUse = $derived(profileStore.getDefaultPolicy()?.selected_member_tag);
 </script>
 
-{#each shown as row (row.tag)}
-  <button
-    type="button"
-    data-row={row.tag}
-    aria-current={row.tag === selected}
-    onclick={() => (view.panel = { kind: "group", tag: row.tag })}
-    class="focus-visible:ring-ring flex h-15 w-full shrink-0 items-center gap-3 rounded-2xl px-3 text-start text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-inset {row.tag ===
-    selected
-      ? 'bg-muted'
-      : 'hover:bg-muted/50'}"
-  >
-    <span class="bg-muted flex size-8 shrink-0 items-center justify-center rounded-[10px]">
-      <HugeiconsIcon icon={WAY_ICONS[row.way]} class="text-muted-foreground size-4.5" />
-    </span>
-    <span class="min-w-0 flex-1">
-      <span class="flex items-center gap-2">
-        <span class="truncate font-medium">{row.name}</span>
-        {#if row.tag === inUse}
-          <span class="bg-primary-tint shrink-0 rounded-full px-2 py-px text-[11px]">In use</span>
-        {/if}
+<div use:slidingRows class="flex flex-col">
+  {#each shown as row (row.tag)}
+    <button
+      type="button"
+      data-row={row.tag} data-item data-active={row.tag === selected || undefined}
+      aria-current={row.tag === selected}
+      onclick={() => (view.panel = { kind: "group", tag: row.tag })}
+      class="focus-visible:ring-ring flex h-15 w-full shrink-0 items-center gap-3 rounded-2xl px-3 text-start text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-inset"
+    >
+      <span class="bg-muted flex size-8 shrink-0 items-center justify-center rounded-[10px]">
+        <HugeiconsIcon icon={WAY_ICONS[row.way]} class="text-muted-foreground size-4.5" />
       </span>
-      <span class="text-muted-foreground block truncate text-xs">{row.hint}</span>
-    </span>
-    <span class="max-w-[42%] min-w-0 truncate" title={row.now}>{row.now}</span>
-    <span class="w-16 shrink-0 text-end"><Latency proxy={row.proxy} /></span>
-  </button>
-{:else}
-  <p class="text-muted-foreground py-16 text-center text-[13px]">Nothing matches “{query.trim()}”</p>
-{/each}
+      <span class="min-w-0 flex-1">
+        <span class="flex items-center gap-2">
+          <span class="truncate font-medium">{row.name}</span>
+          {#if row.tag === inUse}
+            <span class="bg-primary-tint shrink-0 rounded-full px-2 py-px text-[11px]">In use</span>
+          {/if}
+        </span>
+        <span class="text-muted-foreground block truncate text-xs">{row.hint}</span>
+      </span>
+      <span class="max-w-[42%] min-w-0 truncate" title={row.now}>{row.now}</span>
+      <span class="w-16 shrink-0 text-end"><Latency proxy={row.proxy} /></span>
+    </button>
+  {:else}
+    <p class="text-muted-foreground py-16 text-center text-[13px]">Nothing matches “{query.trim()}”</p>
+  {/each}
+</div>

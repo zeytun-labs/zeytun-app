@@ -2,7 +2,6 @@ import {
   coreDeletePolicy,
   coreDeleteProxy,
   coreDeleteUndo,
-  coreProxyExportLink,
   coreSelectPolicyMember,
 } from "$lib/core/api";
 import { DEFAULT_POLICY_TAG } from "$lib/core/constants";
@@ -14,7 +13,6 @@ import { subscriptionsStore } from "$lib/stores/subscriptions.svelte";
 import { latencyStore } from "$lib/stores/latency.svelte";
 import { appToast } from "$lib/toast";
 import { offerUndo } from "$lib/undo";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 
 export type ServersTab = "groups" | "servers" | "subscriptions";
 
@@ -112,24 +110,6 @@ class ServersView {
   async testAll() {
     const error = await latencyStore.runUrlTestAll(profileStore.proxies);
     if (error) appToast.error(error, { title: "Couldn't test all of them" });
-  }
-
-  async copyServerLink(tag: string) {
-    try {
-      await writeText(await coreProxyExportLink(tag));
-      appToast.success("Link copied");
-    } catch (error) {
-      appToast.error(error, { title: "Couldn't copy the link" });
-    }
-  }
-
-  async copyText(text: string) {
-    try {
-      await writeText(text);
-      appToast.success("Link copied");
-    } catch (error) {
-      appToast.error(error, { title: "Couldn't copy the link" });
-    }
   }
 
   async updateSubscription(source: Pick<SubscriptionSource, "id" | "settings">) {

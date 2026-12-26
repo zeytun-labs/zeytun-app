@@ -10,6 +10,7 @@
   import { settingsStore } from "$lib/stores/settings.svelte";
   import { themePreference, type Theme } from "$lib/theme.svelte";
   import { changeSetting } from "./change";
+  import PetPicker from "./pet-picker.svelte";
   import Pick from "./pick.svelte";
   import Row from "./row.svelte";
   import Section from "./section.svelte";
@@ -97,6 +98,13 @@
       }}
     />
   </Row>
+</Section>
+
+<Section
+  title="Pet"
+  hint="Sits on the box under the power button. Click it, or pick it up and let go anywhere: it flies back on its own."
+>
+  <PetPicker />
 </Section>
 
 <Section title="Logs">

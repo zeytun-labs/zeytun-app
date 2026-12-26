@@ -5,6 +5,7 @@
   import { Button } from "$lib/components/ui/button";
   import { onMount, untrack } from "svelte";
   import { fly } from "svelte/transition";
+  import { prefersReducedMotion } from "svelte/motion";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import * as Tooltip from "$lib/components/ui/tooltip/index.js";
   import {
@@ -14,17 +15,19 @@
     crashDumpDismiss,
   } from "$lib/core/api";
   import { toast } from "svelte-sonner";
-  import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import CopyMark from "$lib/components/copy-mark.svelte";
+  import { useCopied } from "$lib/composables/use-copied.svelte";
+  import { errorWithCopy } from "$lib/toast";
   import { shouldTurnOn } from "$lib/power";
   import { powerStore } from "$lib/stores/power.svelte";
-  import { installSwitchSounds, installToastSounds } from "$lib/sounds";
+  import { installControlSounds, installToastSounds } from "$lib/sounds";
   import { profileStore } from "$lib/stores/profile.svelte";
   import { logsStore } from "$lib/stores/logs.svelte";
   import { notificationStore, SCOPE_SYSTEM } from "$lib/stores/notifications.svelte";
   import { updaterStore } from "$lib/stores/updater.svelte";
   import { geoipStore } from "$lib/stores/geoip.svelte";
   import { page } from "$app/state";
-  import { goto } from "$app/navigation";
+  import { goto, onNavigate } from "$app/navigation";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { Spinner } from "$lib/components/ui/spinner";
 
@@ -34,8 +37,6 @@
     Alert01Icon,
     RefreshIcon,
     Settings02Icon,
-    Copy01Icon,
-    Tick01Icon,
   } from "@hugeicons/core-free-icons";
   import LogoLoader from "$lib/components/logo-loader.svelte";
 
@@ -65,24 +66,24 @@
     );
   });
 
+  // The old page leaves first, then the new one comes in. Not a view
+  // transition: WebKit drops the pointer while one runs, so the open
+  // navigation closed under the mouse, and its picture lay below the page.
+  let main = $state<HTMLElement | null>(null);
+  onNavigate(async (navigation) => {
+    if (bare || !main || document.hidden || prefersReducedMotion.current) return;
+    if (navigation.from?.url.pathname === navigation.to?.url.pathname) return;
+    const leaving = main.animate(
+      { opacity: 0, transform: "scale(0.992)" },
+      { duration: 90, easing: "ease-in", fill: "forwards" },
+    );
+    await leaving.finished.catch(() => {});
+  });
+
   let isAppInitializing = $state(true);
   let startupError = $state<string | null>(null);
   let startupProgress = $state(0);
-  let copied = $state(false);
-
-  async function copyStartupError() {
-    if (!startupError) return;
-    try {
-      await writeText(startupError);
-      copied = true;
-      toast.success("Error copied to clipboard");
-      setTimeout(() => {
-        copied = false;
-      }, 2000);
-    } catch {
-      toast.error("Failed to copy error");
-    }
-  }
+  const startupCopy = useCopied(2000);
 
   async function runStartupSequence() {
     startupError = null;
@@ -148,23 +149,9 @@
         attrs: { path: latest },
       });
 
-      toast.error("Zeytun closed unexpectedly last time", {
-        description: reports,
-        duration: 15000,
-        action: content
-          ? {
-              label: "Copy report",
-              onClick: async () => {
-                try {
-                  await writeText(content);
-                  toast.success("Report copied");
-                } catch {
-                  toast.error("Couldn't copy the report");
-                }
-              },
-            }
-          : undefined,
-      });
+      const crashToast = { description: reports, duration: 15000 };
+      if (content) errorWithCopy("Zeytun closed unexpectedly last time", crashToast, content, "Copy report");
+      else toast.error("Zeytun closed unexpectedly last time", crashToast);
     } catch (err) {
       console.error("Failed to check crash dumps:", err);
     }
@@ -225,7 +212,7 @@
       };
     }
 
-    const removeSwitchSounds = installSwitchSounds();
+    const removeControlSounds = installControlSounds();
     const removeToastSounds = installToastSounds();
 
     // The tray only asks. Turning on happens here, where a permission question
@@ -279,7 +266,7 @@
       profileStore.stopListening();
       logsStore.stopListening();
       notificationStore.stopListening();
-      removeSwitchSounds();
+      removeControlSounds();
       removeToastSounds();
       unlistenPower?.();
       unlistenOpen?.();
@@ -330,14 +317,9 @@
                 variant="ghost"
                 size="sm"
                 class="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
-                onclick={copyStartupError}
+                onclick={() => startupError && void startupCopy.copy(startupError, "Couldn't copy the error")}
               >
-                {#if copied}
-                  <HugeiconsIcon icon={Tick01Icon} class="size-3 text-muted-foreground" />
-                {:else}
-                  <HugeiconsIcon icon={Copy01Icon} class="size-3 text-muted-foreground" />
-                {/if}
-                <span>{copied ? "Copied" : "Copy"}</span>
+                <CopyMark copied={startupCopy.copied} iconClass="size-3" />
               </Button>
             </div>
             <pre class="max-h-28 overflow-y-auto p-3 font-mono text-xs text-foreground/80 whitespace-pre-wrap break-all select-text">{startupError}</pre>
@@ -404,10 +386,11 @@
           <CriticalBanner />
           <div class="relative flex min-h-0 flex-1 flex-col pr-2">
             <!-- keying on the pathname remounts the page on route change, so
-                 the in:fly transition plays on every sidebar switch -->
+                 every page starts fresh -->
             {#key page.url.pathname}
               <main
-                in:fly={{ y: 16, duration: 250 }}
+                bind:this={main}
+                in:fly={{ y: 14, duration: prefersReducedMotion.current ? 0 : 300 }}
                 class="min-h-0 flex-1 py-5 pr-4 pl-2"
                 data-tauri-drag-region
               >

@@ -1,4 +1,7 @@
 <script lang="ts">
+  import SideColumn from "$lib/components/side-column.svelte";
+  import { slidingChips } from "$lib/actions/sliding-highlight";
+  import { enter } from "$lib/actions/enter";
   import { onMount, untrack } from "svelte";
   import { afterNavigate } from "$app/navigation";
   import { page } from "$app/state";
@@ -161,9 +164,11 @@
     type="button"
     aria-pressed={on}
     {onclick}
-    class="focus-visible:ring-ring flex h-8 items-center gap-2 rounded-full px-3 text-xs whitespace-nowrap outline-none focus-visible:ring-2 {on
-      ? 'bg-muted'
+    class="focus-visible:ring-ring flex h-8 items-center gap-2 rounded-full px-3 text-xs whitespace-nowrap outline-none transition-colors focus-visible:ring-2 {on
+      ? ''
       : 'text-muted-foreground hover:text-foreground'}"
+    data-item
+    data-active={on || undefined}
   >
     {label}
     {#if count !== null}
@@ -228,7 +233,7 @@
           </Button>
         {/if}
       </div>
-      <div class="-mx-1.5 -mb-1 flex flex-wrap items-center" role="group" aria-label="Show">
+      <div class="-mx-1.5 -mb-1 flex flex-wrap items-center" use:slidingChips role="group" aria-label="Show">
         {#if view.tab === "apps"}
           {#each ORDERS as item (item.id)}
             {@render chip(view.order === item.id, item.label, null, () => (view.order = item.id))}
@@ -252,6 +257,10 @@
       </div>
     </div>
 
+    <div
+      class="flex min-h-0 flex-1 flex-col"
+      use:enter={{ key: `${view.tab} ${view.kind}`, at: view.tab === "apps" ? 0 : 1 + KINDS.findIndex((item) => item.id === view.kind) }}
+    >
     <!-- A new list starts at its top. -->
     {#key `${view.tab} ${view.kind}`}
       <div data-scroll class="min-h-0 flex-1 thin-scroll ps-3 pe-1 pb-3">
@@ -264,15 +273,14 @@
         </div>
       </div>
     {/key}
+    </div>
   </HomeCard>
 
-  {#if view.tab === "apps" ? app : shown}
-    <div class="h-full w-[clamp(20rem,34vw,24.5rem)] shrink-0">
+  <SideColumn open={!!(view.tab === "apps" ? app : shown)}>
       {#if view.tab === "apps"}
         {#if app}<AppPanel {app} {stamp} />{/if}
       {:else if shown}
         <ConnectionPanel conn={shown} {now} />
       {/if}
-    </div>
-  {/if}
+  </SideColumn>
 </div>

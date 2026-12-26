@@ -8,8 +8,9 @@ export function addSample(
   samples: SpeedSample[],
   progress: Pick<NetworkQualityTestProgressEvent, "elapsedMs" | "downloadCapacity" | "uploadCapacity">,
 ): SpeedSample[] {
-  const { elapsedMs: at, downloadCapacity: down, uploadCapacity: up } = progress;
+  const { elapsedMs, downloadCapacity: down, uploadCapacity: up } = progress;
   if (!down && !up) return samples;
+  const at = Math.max(elapsedMs, samples.at(-1)?.at ?? 0);
   const earlier = samples.filter((sample) => sample.at < at);
   return [...(earlier.length ? earlier : [{ at: 0, down: 0, up: 0 }]), { at: Math.max(at, 1), down, up }];
 }

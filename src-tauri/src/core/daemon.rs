@@ -246,12 +246,18 @@ pub fn start_daemon_listener(
 ) {
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let handle = tauri::async_runtime::spawn(async move {
-        let endpoint =
-            tonic::transport::Channel::from_static(crate::core::constants::GRPC_API_ENDPOINT)
-                .tcp_keepalive(Some(Duration::from_secs(10)))
-                .http2_keep_alive_interval(Duration::from_secs(15))
-                .keep_alive_timeout(Duration::from_secs(5))
-                .keep_alive_while_idle(true);
+        // Built per connection attempt: the core may come back on another
+        // port after a restart (see `core::control_ports`).
+        let endpoint = || {
+            tonic::transport::Endpoint::from_shared(crate::core::control_ports::grpc_endpoint())
+                .map(|endpoint| {
+                    endpoint
+                        .tcp_keepalive(Some(Duration::from_secs(10)))
+                        .http2_keep_alive_interval(Duration::from_secs(15))
+                        .keep_alive_timeout(Duration::from_secs(5))
+                        .keep_alive_while_idle(true)
+                })
+        };
         // These owners live for the app listener, across every stream session.
         let traffic = Arc::new(Mutex::new(TrafficState::default()));
         let analytics = Arc::new(AnalyticsBuffer::default());
@@ -278,7 +284,11 @@ pub fn start_daemon_listener(
         let mut last_status = STATUS_STOPPED;
         run_reconnecting(
             || async {
-                let channel = endpoint.connect().await.map_err(|e| e.to_string())?;
+                let channel = endpoint()
+                    .map_err(|e| e.to_string())?
+                    .connect()
+                    .await
+                    .map_err(|e| e.to_string())?;
                 let client = StartedServiceClient::with_interceptor(channel, AuthInterceptor)
                     .max_decoding_message_size(256 * 1024 * 1024);
                 tokio::time::timeout(Duration::from_secs(10), subscribe_streams(client))
