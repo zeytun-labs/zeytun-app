@@ -10,7 +10,7 @@ Understand your connections. Decide how they're routed.
 
 Free and open source.
 
-[![Status: Beta](https://img.shields.io/badge/status-beta-6B8F71)](https://github.com/zeytun-labs/zeytun-app/releases) [![macOS: available](https://img.shields.io/badge/macOS-available-black?logo=apple)](#platforms) [![Windows: in progress](https://img.shields.io/badge/Windows-in%20progress-lightgrey?logo=windows)](#platforms) [![Linux: planned](https://img.shields.io/badge/Linux-planned-lightgrey?logo=linux&logoColor=white)](#platforms) [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-green)](LICENSE)
+[![Status: Beta](https://img.shields.io/badge/status-beta-6B8F71)](https://github.com/zeytun-labs/zeytun-app/releases) [![macOS: available](https://img.shields.io/badge/macOS-available-black?logo=apple)](#platforms) [![Windows: available](https://img.shields.io/badge/Windows-available-0078D4?logo=windows)](#platforms) [![Linux: planned](https://img.shields.io/badge/Linux-planned-lightgrey?logo=linux&logoColor=white)](#platforms) [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-green)](LICENSE)
 
 [Features](#features) · [Get started](#get-started) · [Support development](#support)
 
@@ -63,7 +63,7 @@ Zeytun is a cross-platform desktop app: one Tauri interface on top of a sing-box
 | Platform | Status |
 |---|---|
 | macOS · Apple Silicon (`arm64`) | **Available** — download from [Releases](https://github.com/zeytun-labs/zeytun-app/releases) or [Homebrew](#from-installation-to-your-first-route-macos) |
-| Windows · x64 | In progress — built and tested in CI, not yet published |
+| Windows · x64 | **Available** — download the `-setup.exe` from [Releases](https://github.com/zeytun-labs/zeytun-app/releases) ([steps](#installing-on-windows)) |
 | Linux | Planned |
 | macOS · Intel | Not yet built |
 
@@ -83,6 +83,16 @@ Zeytun is a cross-platform desktop app: one Tauri interface on top of a sing-box
    ```bash
    xattr -cr /Applications/Zeytun.app
    ```
+### Installing on Windows
+
+1. Download `Zeytun_<version>_x64-setup.exe` from Releases and run it. It installs for your account only, so it does not ask for administrator permission.
+2. These beta builds are not code-signed yet, so Windows SmartScreen may say it protected your PC. If you trust the source, choose **More info → Run anyway**.
+3. Continue from step 3 below. TUN needs administrator permission on Windows: Zeytun offers to open itself again as administrator when you choose it.
+
+Zeytun updates itself on Windows too. To remove it, use **Settings → Apps → Installed apps → Zeytun → Uninstall**.
+
+### After installing (every platform)
+
 3. Paste the link your provider gave you on **Home**, or add servers later in **Servers**. To move from another computer, import a `.zeytun.json` file from the profile menu.
 4. On **Home**, choose **By rules** to follow your rules, or **All traffic** to send everything through the server. **Direct** sends nothing through it, and a profile always opens in **Direct** when you switch to it.
 5. Under **Which apps to cover**, choose **System Proxy** for browsers and most apps, or **TUN** for all apps. TUN needs administrator permission. Then press the power button.
