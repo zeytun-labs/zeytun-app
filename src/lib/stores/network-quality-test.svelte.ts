@@ -7,6 +7,7 @@ import {
 import { settingsStore } from "$lib/stores/settings.svelte";
 import { addSample, type SpeedSample } from "$lib/core/tools";
 import { errorMessage } from "$lib/errors";
+import { playSound } from "$lib/sounds";
 
 type TestState = "Idle" | "Testing" | "Completed" | "Error";
 
@@ -54,12 +55,17 @@ class NetworkQualityTestStore {
       "network-test-update",
       (event) => {
         if (generation !== this.#generation) return;
-        this.testProgress = event.payload;
+        // The core sends the final result without a time.
+        this.testProgress = {
+          ...event.payload,
+          elapsedMs: Math.max(event.payload.elapsedMs, this.samples.at(-1)?.at ?? 0),
+        };
         if (!event.payload.error) this.samples = addSample(this.samples, event.payload);
 
         if (event.payload.isFinal) {
           this.finishedAt = Date.now();
           this.testState = event.payload.error ? "Error" : "Completed";
+          playSound(event.payload.error ? "error" : "success");
           this.#cleanup();
         } else if (event.payload.error) {
           this.testState = "Error";

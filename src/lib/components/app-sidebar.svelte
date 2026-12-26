@@ -39,7 +39,8 @@
 </script>
 
 <script lang="ts">
-  import { page } from "$app/state";
+  import { slidingHighlight } from "$lib/actions/sliding-highlight";
+  import { navigating, page } from "$app/state";
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import { cn } from "$lib/utils";
   import LogoIcon from "./logo-icon.svelte";
@@ -52,33 +53,23 @@
   import { errorMessage } from "$lib/errors";
 
   function isActive(item: NavItem) {
-    const path = page.url.pathname;
+    // Moves on the click, not when the old page is gone.
+    const path = (navigating.to?.url ?? page.url).pathname;
     if (item.url === "/") return path === "/";
     return [item.url, ...(item.also ?? [])].some(
       (url) => url && (path === url || path.startsWith(`${url}/`)),
     );
   }
 
-  // Sliding hover pill — one blob that translates behind the hovered item.
-  type Highlight = { y: number; h: number; on: boolean };
-  let mainHi = $state<Highlight>({ y: 0, h: 40, on: false });
-  let secHi = $state<Highlight>({ y: 0, h: 40, on: false });
-
-  function moveHighlight(
-    e: PointerEvent & { currentTarget: EventTarget & HTMLElement },
-    set: (h: Highlight) => void,
-  ) {
-    const el = e.currentTarget;
-    set({ y: el.offsetTop, h: el.offsetHeight, on: true });
-  }
+  const sliding = (node: HTMLElement) =>
+    slidingHighlight(node, { items: "[data-nav]", active: "bg-primary", hover: "bg-accent", radius: "rounded-full" });
 
   const itemClass = cn(
     "relative z-10 flex h-9.5 w-full items-center rounded-full text-sm",
     "text-muted-foreground outline-none transition-colors",
     "hover:text-accent-foreground",
     "focus-visible:ring-2 focus-visible:ring-ring",
-    "data-active:bg-primary data-active:text-primary-foreground",
-    "data-active:hover:bg-primary data-active:hover:text-primary-foreground",
+    "data-[blob-on]:text-primary-foreground data-[blob-on]:hover:text-primary-foreground",
   );
 
   const pillClass = cn(
@@ -88,9 +79,6 @@
     "transition-[width] duration-300 ease-out will-change-[width]",
     "hover:w-48",
   );
-
-  const blobClass =
-    "pointer-events-none absolute inset-s-1 inset-e-1 z-0 rounded-full bg-accent transition-[transform,height,opacity] duration-300 ease-out";
 
   // Secret debug feature: rapid click logo to copy zeytun-core config JSON
   let debugClickCount = 0;
@@ -120,19 +108,14 @@
   }
 </script>
 
-{#snippet navLink(
-  item: NavItem,
-  onEnter: (
-    e: PointerEvent & { currentTarget: EventTarget & HTMLElement },
-  ) => void,
-)}
+{#snippet navLink(item: NavItem)}
   {@const update = item.url === "/settings" && updaterStore.available}
   <a
     href={update ? "/settings?tab=updates" : item.url}
+    data-nav
     data-active={isActive(item) || undefined}
     class={itemClass}
     aria-label={update ? `Settings, update ${updaterStore.ready ? "ready" : "available"}` : undefined}
-    onpointerenter={onEnter}
   >
     <span class="relative flex size-9 shrink-0 items-center justify-center">
       <HugeiconsIcon icon={item.icon} class="size-5!" />
@@ -173,16 +156,10 @@
   <nav
     class={pillClass}
     aria-label="Primary"
-    onpointerleave={() => (mainHi = { ...mainHi, on: false })}
+    use:sliding
   >
-    <div
-      class={blobClass}
-      style="transform: translateY({mainHi.y - 2}px); height: {mainHi.h -
-        2}px; opacity: {mainHi.on ? 1 : 0}"
-      aria-hidden="true"
-    ></div>
     {#each navMain as item (item.title)}
-      {@render navLink(item, (e) => moveHighlight(e, (h) => (mainHi = h)))}
+      {@render navLink(item)}
     {/each}
   </nav>
 
@@ -191,20 +168,13 @@
   <nav
     class={cn(pillClass, "mb-4")}
     aria-label="Secondary"
-    onpointerleave={() => (secHi = { ...secHi, on: false })}
+    use:sliding
   >
-    <div
-      class={blobClass}
-      style="transform: translateY({secHi.y - 2}px); height: {secHi.h -
-        2}px; opacity: {secHi.on ? 1 : 0}"
-      aria-hidden="true"
-    ></div>
     <NotificationsBell
       class={itemClass}
-      onpointerenter={(e) => moveHighlight(e, (h) => (secHi = h))}
     />
     {#each navSecondary as item (item.title)}
-      {@render navLink(item, (e) => moveHighlight(e, (h) => (secHi = h)))}
+      {@render navLink(item)}
     {/each}
   </nav>
 

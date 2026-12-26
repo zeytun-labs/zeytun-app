@@ -2,9 +2,12 @@
   import { onMount } from "svelte";
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import { Cancel01Icon, DashboardSpeed02Icon, ReloadIcon } from "@hugeicons/core-free-icons";
-  import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import CopyMark from "$lib/components/copy-mark.svelte";
+  import { useCopied } from "$lib/composables/use-copied.svelte";
+  import { enter } from "$lib/actions/enter";
   import HomeCard from "$lib/components/home/home-card.svelte";
   import { placeName } from "$lib/components/rules/places";
+  import Rolling from "$lib/components/rolling.svelte";
   import Pick from "$lib/components/settings/pick.svelte";
   import { Button } from "$lib/components/ui/button";
   import { DEFAULT_POLICY_TAG } from "$lib/core/constants";
@@ -13,10 +16,11 @@
   import { networkQualityTestStore as test } from "$lib/stores/network-quality-test.svelte";
   import { profileStore } from "$lib/stores/profile.svelte";
   import { settingsStore } from "$lib/stores/settings.svelte";
-  import { appToast } from "$lib/toast";
   import Facts from "./facts.svelte";
   import SpeedChart from "./speed-chart.svelte";
   import Through from "./through.svelte";
+
+  const clip = useCopied();
 
   let through = $state(test.ran?.tag ?? DEFAULT_POLICY_TAG);
   let seconds = $state(String(test.ran?.seconds ?? 20) as "20" | "30" | "60");
@@ -35,15 +39,6 @@
   const ms = (value: number | null | undefined) =>
     value == null ? (diagnosticsStore.running ? "Checking" : "No answer") : `${value} ms`;
 
-  async function copyDetails() {
-    if (!now?.report) return;
-    try {
-      await writeText(now.report);
-      appToast.success("Copied");
-    } catch (error) {
-      appToast.error(error, { title: "Couldn't copy it" });
-    }
-  }
 
   function start() {
     void test.startTest({
@@ -58,7 +53,7 @@
   <div>
     <div class="text-muted-foreground text-[13px]">{label}</div>
     <div class="mt-1 flex items-baseline gap-2">
-      <span class="text-[28px] leading-8 font-semibold tracking-tight tabular-nums">{value ?? "…"}</span>
+      <span class="text-[28px] leading-8 font-semibold tracking-tight tabular-nums"><Rolling value={value ?? "…"} /></span>
       {#if value}<span class="text-muted-foreground text-[13px]">{unit}</span>{/if}
     </div>
   </div>
@@ -76,7 +71,7 @@
 
   <div class="flex min-h-0 flex-1 flex-col gap-5 thin-scroll ps-6 pe-4 pb-4">
     {#if running || done}
-      <div class="flex flex-wrap gap-x-10 gap-y-4">
+      <div use:enter class="flex flex-wrap gap-x-10 gap-y-4">
         {@render number("Download", progress?.downloadCapacity ? megabits(progress.downloadCapacity) : null, "Mbps")}
         {@render number("Upload", progress?.uploadCapacity ? megabits(progress.uploadCapacity) : null, "Mbps")}
         {@render number("Latency", progress?.idleLatencyMs ? String(progress.idleLatencyMs) : null, "ms")}
@@ -103,13 +98,13 @@
           </div>
         </div>
       {:else}
-        <Facts
+        <div use:enter><Facts
           items={[
             { label: "Response while downloading", value: `${progress?.downloadRpm ?? 0} round trips a minute` },
             { label: "Response while uploading", value: `${progress?.uploadRpm ?? 0} round trips a minute` },
             { label: "Tested", value: `${whenText(test.finishedAt ?? Date.now())}, ${gone} seconds` },
           ]}
-        />
+        /></div>
       {/if}
     {:else}
       {#if failed}
@@ -124,8 +119,8 @@
         <div class="mb-2 flex h-8 items-center justify-between">
           <h2 class="text-[13px] font-medium">Right now</h2>
           <div class="-me-2 flex">
-            <Button variant="ghost" size="sm" class="text-xs" disabled={!now?.report} onclick={copyDetails}>
-              Copy details
+            <Button variant="ghost" size="sm" class="text-xs" disabled={!now?.report} onclick={() => now?.report && void clip.copy(now.report)}>
+              <CopyMark copied={clip.copied} label="Copy details" iconClass="size-3.5" />
             </Button>
             <Button
               variant="ghost"

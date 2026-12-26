@@ -10,6 +10,7 @@
     Tick02Icon,
   } from "@hugeicons/core-free-icons";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import CopyMark from "$lib/components/copy-mark.svelte";
   import { rulesView } from "$lib/components/rules/view.svelte";
   import { serversView } from "$lib/components/servers/view.svelte";
   import { Button } from "$lib/components/ui/button";
@@ -26,13 +27,7 @@
   import { updaterStore } from "$lib/stores/updater.svelte";
   import { appToast } from "$lib/toast";
 
-  let {
-    class: className,
-    onpointerenter,
-  }: {
-    class?: string;
-    onpointerenter?: (e: PointerEvent & { currentTarget: EventTarget & HTMLElement }) => void;
-  } = $props();
+  let { class: className }: { class?: string } = $props();
 
   let open = $state(false);
   let now = $state(Date.now());
@@ -99,8 +94,11 @@
         await updaterStore.install();
         return;
       case "copy-crash":
+        // The button itself turns into "Copied"; no toast.
         await writeText(await crashDumpRead(item.attrs.path));
-        appToast.success("Report copied");
+        copiedId = item.id;
+        clearTimeout(copiedTimer);
+        copiedTimer = setTimeout(() => (copiedId = null), 1600);
         return;
       case "see-wrapped":
         open = false;
@@ -108,6 +106,10 @@
         void goto("/usage");
     }
   }
+
+  /** Notification whose "Copy report" just worked. */
+  let copiedId = $state<string | null>(null);
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
   async function run(id: string, title: string, action: () => Promise<unknown>) {
     if (busy) return;
@@ -136,7 +138,7 @@
   }
 </script>
 
-{#snippet button(id: string, label: string, main: boolean, onclick: () => void)}
+{#snippet button(id: string, label: string, main: boolean, onclick: () => void, copies = false)}
   <Button
     size="sm"
     variant={main ? "default" : "secondary"}
@@ -144,8 +146,12 @@
     disabled={busy !== null}
     {onclick}
   >
-    {#if busy === id}<Spinner class="size-3.5" />{/if}
-    {label}
+    {#if copies}
+      <CopyMark copied={copiedId === id} {label} iconClass="size-3.5" />
+    {:else}
+      {#if busy === id}<Spinner class="size-3.5" />{/if}
+      {label}
+    {/if}
   </Button>
 {/snippet}
 
@@ -157,7 +163,7 @@
         type="button"
         class={className}
         aria-label={unread > 0 ? `Notifications, ${unread} new` : "Notifications"}
-        {onpointerenter}
+        data-nav
       >
         <span bind:this={bell} class="relative flex size-9 shrink-0 items-center justify-center">
           <HugeiconsIcon icon={Notification03Icon} class="size-5!" />
@@ -249,7 +255,7 @@
             {#if notice.action && stillPossible(item, notice)}
               {@const action = notice.action}
               {@render button(item.id, action.label, notice.tone === "problem", () =>
-                void run(item.id, "Couldn't do that", () => act(item, action.does)))}
+                void run(item.id, "Couldn't do that", () => act(item, action.does)), action.does === "copy-crash")}
             {/if}
           </div>
         </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { enter } from "$lib/actions/enter";
   import { onMount } from "svelte";
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import { Add01Icon, ArrowRight02Icon, InformationCircleIcon, Search01Icon } from "@hugeicons/core-free-icons";
@@ -117,7 +118,7 @@
       </div>
     </div>
 
-    <div data-scroll class="min-h-0 flex-1 thin-scroll ps-3 pe-1 pb-3">
+    <div data-scroll use:enter={{ key: view.tab, at: TABS.indexOf(tab) }} class="min-h-0 flex-1 thin-scroll ps-3 pe-1 pb-3">
       {#if profileStore.profile}
         {#if view.tab === "servers"}
           <ServersTab {query} {selected} onclear={clear} />
@@ -170,7 +171,7 @@
             view.stopPicking();
             view.panel = { kind: "open", id: LAST };
           }}
-          class="focus-visible:ring-ring flex h-11 w-full items-center gap-3 rounded-2xl ps-10 pe-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset {selected ===
+          class="focus-visible:ring-ring flex h-11 w-full items-center gap-3 rounded-2xl ps-10 pe-3 text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset {selected ===
           LAST
             ? 'bg-muted'
             : 'hover:bg-muted/50'}"

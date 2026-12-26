@@ -1,4 +1,7 @@
 <script lang="ts">
+  import SideColumn from "$lib/components/side-column.svelte";
+  import { slidingChips } from "$lib/actions/sliding-highlight";
+  import { enter } from "$lib/actions/enter";
   import { onMount } from "svelte";
   import { afterNavigate } from "$app/navigation";
   import { page } from "$app/state";
@@ -134,9 +137,11 @@
     type="button"
     aria-pressed={on}
     {onclick}
-    class="focus-visible:ring-ring flex h-8 items-center gap-2 rounded-full px-3 text-xs whitespace-nowrap outline-none focus-visible:ring-2 {on
-      ? 'bg-muted'
+    class="focus-visible:ring-ring flex h-8 items-center gap-2 rounded-full px-3 text-xs whitespace-nowrap outline-none transition-colors focus-visible:ring-2 {on
+      ? ''
       : 'text-muted-foreground hover:text-foreground'}"
+    data-item
+    data-active={on || undefined}
   >
     {#if color}<span aria-hidden="true" class="size-2 rounded-full {color}"></span>{/if}
     {label}
@@ -182,7 +187,7 @@
         </Button>
       </div>
       {#if view.tab === "rules" && view.rules.length > 0}
-        <div class="-mx-1.5 -mb-1 flex flex-wrap" role="group" aria-label="Show rules">
+        <div class="-mx-1.5 -mb-1 flex flex-wrap" use:slidingChips role="group" aria-label="Show rules">
           {@render chip(where === null, "All", view.rules.length, null, () => (where = null))}
           {#each CHIPS as item (item.id)}
             {#if counts[item.id] > 0 || where === item.id}
@@ -202,7 +207,7 @@
       </div>
     {/if}
 
-    <div data-scroll class="min-h-0 flex-1 thin-scroll ps-3 pe-1 pb-3">
+    <div data-scroll use:enter={{ key: view.tab, at: TABS.indexOf(tab) }} class="min-h-0 flex-1 thin-scroll ps-3 pe-1 pb-3">
       {#if profileStore.profile}
         <RowMenu>
           {#if view.tab === "rules"}
@@ -227,7 +232,7 @@
             view.stopPicking();
             view.panel = { kind: "open", id: last.id };
           }}
-          class="focus-visible:ring-ring flex h-11 w-full items-center gap-3 rounded-2xl ps-10 pe-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset {selected ===
+          class="focus-visible:ring-ring flex h-11 w-full items-center gap-3 rounded-2xl ps-10 pe-3 text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset {selected ===
           last.id
             ? 'bg-muted'
             : answers
@@ -255,8 +260,7 @@
     <RestartBar />
   </HomeCard>
 
-  {#if view.picking || panel || view.tab === "rules"}
-    <div class="h-full w-[clamp(20rem,34vw,24.5rem)] shrink-0">
+  <SideColumn open={!!(view.picking || panel || view.tab === "rules")}>
       {#if view.picking && view.chosen.length > 0}
         <SeveralPanel live={picks.live} />
       {:else if !panel}
@@ -296,6 +300,5 @@
           {/if}
         {/if}
       {/if}
-    </div>
-  {/if}
+  </SideColumn>
 </div>

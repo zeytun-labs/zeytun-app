@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SideColumn from "$lib/components/side-column.svelte";
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import { Add01Icon, ArrowLeft02Icon, ArrowRight02Icon, Share08Icon, Moon02Icon } from "@hugeicons/core-free-icons";
   import { ruleForApp } from "$lib/components/activity/view.svelte";
@@ -156,8 +157,7 @@
       </div>
     </HomeCard>
 
-    {#if night}
-      <div class="h-full w-[clamp(20rem,34vw,24.5rem)] shrink-0">
+    <SideColumn open={!!night}>
         <Panel
           title="Worth a look"
           subtitle={found.length === 0
@@ -196,7 +196,6 @@
             </Button>
           {/snippet}
         </Panel>
-      </div>
-    {/if}
+    </SideColumn>
   </div>
 {/if}

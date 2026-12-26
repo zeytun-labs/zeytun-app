@@ -127,7 +127,7 @@
       >
         <span class="bg-muted flex size-12 items-center justify-center rounded-2xl">
           {#if busy}
-            <Spinner class="size-5" />
+            <Spinner class="text-primary size-5" />
           {:else}
             <HugeiconsIcon icon={File01Icon} class="text-muted-foreground size-5.5" />
           {/if}

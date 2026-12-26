@@ -7,6 +7,8 @@
 
 <script lang="ts">
   // The question itself. It only exists while something is waiting.
+  import { enter } from "$lib/actions/enter";
+  import { slidingChoices } from "$lib/actions/sliding-highlight";
   import { untrack } from "svelte";
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import {
@@ -219,7 +221,13 @@
       </Button>
     </div>
   {/if}
-  <div class="flex flex-col gap-4.5 p-6 {platform === 'macos' ? '' : 'pt-3'}">
+  <div
+    use:enter={{ key: `${question} ${choosing}`, y: 10 }}
+    class="flex flex-col gap-4.5 p-6 transition-[opacity,translate] duration-150 motion-reduce:transition-none {platform ===
+    'macos'
+      ? ''
+      : 'pt-3'} {busy ? '-translate-y-1.5 opacity-40' : ''}"
+  >
     {#if choosing}
       {@render head(
         "Where should it go?",
@@ -238,13 +246,14 @@
       </div>
     {:else if showAll}
       {@render head(`${apps.length} apps are waiting`, "Answer one by one, or all at once.", false)}
-      <ul class="{WELL} thin-scroll max-h-[17.5rem]">
+      <ul use:slidingChoices class="{WELL} thin-scroll max-h-[17.5rem]">
         {#each apps as item (item.key)}
           <li>
             <button
               type="button"
               onclick={() => show(item.key)}
-              class="hover:bg-muted/60 focus-visible:ring-ring flex h-14.5 w-full items-center gap-3 rounded-2xl px-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset"
+              data-item
+              class="focus-visible:ring-ring flex h-14.5 w-full items-center gap-3 rounded-2xl px-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset"
             >
               <ProcessIcon name={item.name} path={item.path} class="size-7.5 shrink-0" />
               <span class="min-w-0 flex-1">
@@ -299,7 +308,7 @@
           />
         </button>
         {#if details}
-          <dl class="thin-scroll max-h-44 space-y-2 px-3 py-3 text-xs">
+          <dl use:enter class="thin-scroll max-h-44 space-y-2 px-3 py-3 text-xs">
             {#if ask.dest_ip && !isAddress}{@render fact("Address", ask.dest_ip)}{/if}
             {#if ask.dest_port}{@render fact("Port", ask.dest_port)}{/if}
             {#if app.path}{@render fact("App", app.bundle ?? app.path)}{/if}

@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { enter } from "$lib/actions/enter";
+  import { slidingRows } from "$lib/actions/sliding-highlight";
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import {
     ArrowUp02Icon,
     Cancel01Icon,
-    Copy01Icon,
     Delete02Icon,
     File01Icon,
     PauseIcon,
@@ -11,7 +12,8 @@
     Search01Icon,
     Tick02Icon,
   } from "@hugeicons/core-free-icons";
-  import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import CopyMark from "$lib/components/copy-mark.svelte";
+  import { useCopied } from "$lib/composables/use-copied.svelte";
   import HomeCard from "$lib/components/home/home-card.svelte";
   import Nothing from "$lib/components/rules/nothing.svelte";
   import { Button } from "$lib/components/ui/button";
@@ -28,7 +30,6 @@
   } from "$lib/core/logs";
   import { logsStore } from "$lib/stores/logs.svelte";
   import { profileStore } from "$lib/stores/profile.svelte";
-  import { appToast } from "$lib/toast";
   import { rowWindow } from "$lib/utils/row-window";
 
   const ROW = 38;
@@ -74,17 +75,8 @@
     if (scroller) scroller.scrollTop = 0;
   }
 
-  let copied = $state(false);
-  async function copy(text: string, all = false) {
-    try {
-      await writeText(text);
-      if (!all) return void appToast.success("Copied");
-      copied = true;
-      setTimeout(() => (copied = false), 1600);
-    } catch (error) {
-      appToast.error(error, { title: "Couldn't copy it" });
-    }
-  }
+  const copyAll = useCopied();
+  const copyLine = useCopied();
 
   function clear() {
     logsStore.clear();
@@ -140,10 +132,9 @@
         variant="secondary"
         size="lg"
         disabled={shown.length === 0}
-        onclick={() => void copy(logsText(shown), true)}
+        onclick={() => void copyAll.copy(logsText(shown))}
       >
-        {#if copied}<HugeiconsIcon icon={Tick02Icon} />{:else}<HugeiconsIcon icon={Copy01Icon} />{/if}
-        {copied ? "Copied" : "Copy all"}
+        <CopyMark copied={copyAll.copied} label="Copy all" iconClass="" />
       </Button>
       <Button variant="secondary" size="lg" disabled={logsStore.logs.length === 0} onclick={clear}>
         <HugeiconsIcon icon={Delete02Icon} />
@@ -152,7 +143,7 @@
     </div>
   </div>
 
-  <div class="relative flex min-h-0 flex-1 flex-col">
+  <div class="relative flex min-h-0 flex-1 flex-col" use:enter={{ key: kind, at: ["all", "warnings", "errors"].indexOf(kind) }}>
     {#if shown.length === 0}
       {#if query.trim()}
         <Nothing
@@ -184,7 +175,7 @@
         onscroll={(event) => (scrollTop = event.currentTarget.scrollTop)}
         class="min-h-0 flex-1 thin-scroll ps-3 pe-1 pb-3"
       >
-        <div role="list" aria-label="Logs">
+        <div use:slidingRows role="list" aria-label="Logs">
           <div aria-hidden="true" style:height="{range.start * ROW}px"></div>
           {#each shown.slice(range.start, range.end) as line (line.id)}
             <div role="listitem" style:height="{ROW}px">
@@ -196,9 +187,9 @@
                   line.level,
                 )
                   ? 'bg-destructive-tint'
-                  : open?.id === line.id
-                    ? 'bg-muted'
-                    : 'hover:bg-muted/50'}"
+                  : ''}"
+                data-item
+                data-active={open?.id === line.id || undefined}
               >
                 <span class="text-muted-foreground w-20.5 shrink-0 font-mono text-xs">{clockText(line.at)}</span>
                 <span class="w-20.5 shrink-0 {tone(line.level)}">{levelText(line.level)}</span>
@@ -220,13 +211,12 @@
 
   {#if open}
     {@const line = open}
-    <section aria-label="The whole line" class="border-border shrink-0 border-t px-6 py-4">
+    <section aria-label="The whole line" use:enter={{ key: line.id }} class="border-border shrink-0 border-t px-6 py-4">
       <div class="mb-2 flex items-center gap-3 text-[13px]">
         <span class={tone(line.level)}>{levelText(line.level)}</span>
         <span class="text-muted-foreground flex-1 tabular-nums">{clockText(line.at)}</span>
-        <Button variant="ghost" size="sm" class="text-xs" onclick={() => void copy(line.message)}>
-          <HugeiconsIcon icon={Copy01Icon} />
-          Copy
+        <Button variant="ghost" size="sm" class="text-xs" onclick={() => void copyLine.copy(line.message)}>
+          <CopyMark copied={copyLine.copied} iconClass="" />
         </Button>
         <Button variant="ghost" size="icon-sm" class="-me-2" aria-label="Close" onclick={() => (open = null)}>
           <HugeiconsIcon icon={Cancel01Icon} />

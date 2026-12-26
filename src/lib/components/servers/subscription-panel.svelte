@@ -2,7 +2,6 @@
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import {
     ArrowRight01Icon,
-    Copy01Icon,
     Delete02Icon,
     PencilEdit02Icon,
     QrCodeIcon,
@@ -18,6 +17,10 @@
   import { subscriptionsStore } from "$lib/stores/subscriptions.svelte";
   import Panel from "./panel.svelte";
   import { serversView as view } from "./view.svelte";
+  import CopyMark from "$lib/components/copy-mark.svelte";
+  import { useCopied } from "$lib/composables/use-copied.svelte";
+
+  const clip = useCopied();
 
   let { source }: { source: SubscriptionSource } = $props();
 
@@ -155,8 +158,8 @@
     <h3 class="mb-2.5 text-[13px] font-medium">Link</h3>
     <div class="bg-background border-border flex h-9.5 items-center gap-1 rounded-full border ps-3.5 pe-1">
       <span class="min-w-0 flex-1 truncate font-mono text-xs">{maskedLink}</span>
-      <Button variant="ghost" size="icon-sm" aria-label="Copy link" title="Copy link" onclick={() => void view.copyText(settings.url)}>
-        <HugeiconsIcon icon={Copy01Icon} />
+      <Button variant="ghost" size="icon-sm" aria-label="Copy link" title="Copy link" onclick={() => void clip.copy(settings.url, "Couldn't copy the link")}>
+        <CopyMark copied={clip.copied} label="Copy link" iconClass="" iconOnly />
       </Button>
       <Button variant="ghost" size="icon-sm" aria-label="Show as a code" title="Show as a code" onclick={() => (view.panel = { kind: "subscription-share", id: source.id })}>
         <HugeiconsIcon icon={QrCodeIcon} />

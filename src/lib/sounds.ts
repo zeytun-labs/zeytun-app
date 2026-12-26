@@ -13,7 +13,8 @@ export type SoundName =
   | "success"
   | "switch-on"
   | "switch-off"
-  | "ask";
+  | "ask"
+  | "tap";
 
 type Note = {
   /** Hz, and where it glides to by the end of the note. */
@@ -51,6 +52,8 @@ const SOUNDS: Record<SoundName, Note[]> = {
     { from: 740, at: 0, length: 0.12, gain: 0.07 },
     { from: 740, at: 0.14, length: 0.2, gain: 0.06 },
   ],
+  // Barely there: it plays with every change of place.
+  tap: [{ from: 1250, to: 820, at: 0, length: 0.035, gain: 0.022 }],
   "switch-on": [{ from: 520, to: 780, at: 0, length: 0.06, gain: 0.05 }],
   "switch-off": [{ from: 620, to: 420, at: 0, length: 0.06, gain: 0.04 }],
 };
@@ -102,11 +105,22 @@ function schedule(ctx: AudioContext, note: Note, base: number) {
   osc.stop(end + 0.02);
 }
 
-/** Give every switch in the app its sound from one place. */
-export function installSwitchSounds(): () => void {
+const SWITCH = '[data-slot="switch"]';
+const PLACES = '[role="tab"], [role="radio"], [role="checkbox"], [data-item], [data-nav]';
+/** Already there, so a click changes nothing. */
+const CHOSEN = '[data-state="active"], [role="radio"][aria-checked="true"], [data-active]';
+
+/** Give every switch, tab, row and choice its sound from one place. */
+export function installControlSounds(): () => void {
   const onClick = (event: MouseEvent) => {
-    const control = (event.target as Element | null)?.closest?.('[data-slot="switch"]');
-    if (!control || control.hasAttribute("data-disabled")) return;
+    const target = event.target as Element | null;
+    const control = target?.closest?.(SWITCH);
+    if (!control) {
+      const place = target?.closest?.(PLACES);
+      if (place && !place.matches(CHOSEN) && !place.closest(":disabled")) playSound("tap");
+      return;
+    }
+    if (control.hasAttribute("data-disabled")) return;
     // aria-checked still holds the old value on some paths; read it once the
     // click has been handled.
     queueMicrotask(() =>
@@ -117,8 +131,9 @@ export function installSwitchSounds(): () => void {
       ),
     );
   };
-  document.addEventListener("click", onClick);
-  return () => document.removeEventListener("click", onClick);
+  // While capturing, what was chosen before the click still is.
+  document.addEventListener("click", onClick, { capture: true });
+  return () => document.removeEventListener("click", onClick, { capture: true });
 }
 
 /**

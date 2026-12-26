@@ -13,7 +13,7 @@
 </script>
 
 <div class="flex min-h-0 flex-1 text-xs" role="img" aria-label={label}>
-  <div class="text-muted-foreground relative mb-7 w-12 shrink-0 tabular-nums" aria-hidden="true">
+  <div class="settle-in text-muted-foreground relative mb-7 w-12 shrink-0 tabular-nums" aria-hidden="true">
     {#each ticks as tick (tick.value)}
       <span class="absolute start-0 translate-y-1/2 leading-none" style:bottom={percent(tick.value)}>
         {tick.label}
@@ -25,7 +25,7 @@
     role="presentation"
     onpointerleave={() => (hovered = null)}
   >
-    <div class="pointer-events-none absolute inset-x-0 top-0 bottom-7" aria-hidden="true">
+    <div class="reveal-x pointer-events-none absolute inset-x-0 top-0 bottom-7" aria-hidden="true">
       {#each ticks as tick, i (tick.value)}
         <span
           class="border-border absolute inset-x-0 border-t {i > 0 ? 'border-dashed' : ''}"
@@ -45,24 +45,26 @@
         ></div>
         <div
           class={cn(
-            "relative flex min-h-0 flex-1 flex-col items-center justify-end gap-0.5 transition-opacity",
+            "grow-y relative flex min-h-0 flex-1 flex-col items-center justify-end gap-0.5 transition-opacity",
             hovered !== null && hovered !== i && "opacity-45",
           )}
+          style:animation-delay="{i * 14}ms"
         >
           {#if bar.direct > 0}
             <div
-              class="direct-bar border-chart-2 min-h-1 w-[64%] max-w-6 rounded-[5px] border"
+              class="direct-bar border-chart-2 min-h-1 w-[64%] max-w-6 rounded-[5px] border transition-[height] duration-500"
               style:height={percent(bar.direct)}
             ></div>
           {/if}
           {#if bar.server > 0}
-            <div class="bg-chart-1 min-h-0.75 w-[64%] max-w-6 rounded-[5px]" style:height={percent(bar.server)}></div>
+            <div class="bg-chart-1 min-h-0.75 w-[64%] max-w-6 rounded-[5px] transition-[height] duration-500" style:height={percent(bar.server)}></div>
           {/if}
         </div>
         <span
-          class="flex h-7 shrink-0 items-end justify-center leading-none tabular-nums {hovered === i
+          class="settle-in flex h-7 shrink-0 items-end justify-center leading-none tabular-nums {hovered === i
             ? ''
             : 'text-muted-foreground'} {bar.future ? 'opacity-50' : ''}"
+          style:animation-delay="{i * 14}ms"
         >
           {i + 1}
         </span>

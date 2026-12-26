@@ -22,6 +22,17 @@ describe("speed test", () => {
     ]);
   });
 
+  it("keeps the line when the last answer has no time", () => {
+    let samples = addSample([], at(1000, 5e6));
+    samples = addSample(samples, at(2000, 9e6, 1e6));
+    samples = addSample(samples, at(0, 8e6, 2e6));
+    expect(samples).toEqual([
+      { at: 0, down: 0, up: 0 },
+      { at: 1000, down: 5e6, up: 0 },
+      { at: 2000, down: 8e6, up: 2e6 },
+    ]);
+  });
+
   it("writes speeds the way people read them", () => {
     expect([92.4e6, 9.96e6, 8.42e6, 3e4, 0, 1.25e9].map(megabits)).toEqual(["92", "10.0", "8.4", "0.1", "0.0", "1,250"]);
   });

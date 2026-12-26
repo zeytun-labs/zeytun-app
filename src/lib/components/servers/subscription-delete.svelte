@@ -5,6 +5,7 @@
   // change re-runs the backend's dry run, so the list (including follow-on
   // items such as rules that pointed at a group that ends up deleted) is
   // exactly what Delete will do.
+  import { slidingChoices } from "$lib/actions/sliding-highlight";
   import { untrack } from "svelte";
   import * as Select from "$lib/components/ui/select";
   import { Button } from "$lib/components/ui/button";
@@ -250,7 +251,7 @@
   onclose={close}
 >
   {#if loading}
-    <div class="flex justify-center py-10"><Spinner class="size-5" /></div>
+    <div class="flex justify-center py-10"><Spinner class="text-primary size-5" /></div>
   {:else if preview}
     {#if mode === "delete_nodes" && uses > 0}
       <div>
@@ -317,7 +318,7 @@
 
       <div>
         <h3 class="mb-2.5 text-[13px] font-medium">What to do with those</h3>
-        <div class={WELL} role="radiogroup" aria-label="What to do with those">
+        <div use:slidingChoices class={WELL} role="radiogroup" aria-label="What to do with those">
           {#each CHOICES as item (item.value)}
             {@const on = choice === item.value}
             <button
@@ -325,9 +326,9 @@
               role="radio"
               aria-checked={on}
               onclick={() => setChoice(item.value)}
-              class="focus-visible:ring-ring flex min-h-11 w-full items-center gap-3 rounded-2xl px-3.5 py-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset {on
-                ? 'bg-primary-tint'
-                : 'hover:bg-muted/60'}"
+              class="focus-visible:ring-ring flex min-h-11 w-full items-center gap-3 rounded-2xl px-3.5 py-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset"
+data-item
+data-active={on || undefined}
             >
               <span class="min-w-0 flex-1">
                 <span class="block text-[13px]">{item.title}</span>

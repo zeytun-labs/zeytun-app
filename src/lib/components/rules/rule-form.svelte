@@ -247,7 +247,7 @@
               disabled={impossible}
               title={impossible ? "Turn Zeytun on to use this" : undefined}
               onclick={() => (keep = choice.keep)}
-              class="focus-visible:ring-ring h-8.5 rounded-full border px-3.5 text-xs outline-none focus-visible:ring-2 disabled:opacity-40 {keep ===
+              class="focus-visible:ring-ring h-8.5 rounded-full border px-3.5 text-xs transition-colors outline-none focus-visible:ring-2 disabled:opacity-40 {keep ===
               choice.keep
                 ? 'bg-primary-tint border-primary/40'
                 : 'bg-background border-border hover:bg-muted/60'}"

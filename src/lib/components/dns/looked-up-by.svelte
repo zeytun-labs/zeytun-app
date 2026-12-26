@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { slidingChoices } from "$lib/actions/sliding-highlight";
   import Dot from "$lib/components/rules/dot.svelte";
   import { placeName } from "$lib/components/rules/places";
   import { WELL } from "$lib/components/servers/look";
@@ -36,7 +37,7 @@
 
 <div>
   <h3 class="mb-2.5 text-[13px] font-medium">{label}</h3>
-  <div class={WELL} role="radiogroup" aria-label={label}>
+  <div use:slidingChoices class={WELL} role="radiogroup" aria-label={label}>
     {#each rows as tag (tag)}
       {@const on = tag === value}
       <button
@@ -44,9 +45,9 @@
         role="radio"
         aria-checked={on}
         onclick={() => !on && onpick(tag)}
-        class="focus-visible:ring-ring flex min-h-12.5 w-full items-center gap-3 rounded-2xl px-3 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset {on
-          ? 'bg-primary-tint'
-          : 'hover:bg-muted/60'}"
+        class="focus-visible:ring-ring flex min-h-12.5 w-full items-center gap-3 rounded-2xl px-3 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset"
+data-item
+data-active={on || undefined}
       >
         <Dot to={dnsWay(tag, view.servers, profileStore.outboundMode)} />
         <span class="min-w-0 flex-1">

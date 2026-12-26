@@ -2,12 +2,15 @@
   import { goto } from "$app/navigation";
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import { Alert02Icon, ReloadIcon } from "@hugeicons/core-free-icons";
-  import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import CopyMark from "$lib/components/copy-mark.svelte";
+  import { useCopied } from "$lib/composables/use-copied.svelte";
   import { Button } from "$lib/components/ui/button";
   import { platform } from "$lib/platform";
   import { insteadOfTun, nextPort } from "$lib/power";
   import { powerStore } from "$lib/stores/power.svelte";
   import { appToast } from "$lib/toast";
+
+  const clip = useCopied();
 
   const error = $derived(powerStore.error);
   const fallback = insteadOfTun(platform);
@@ -21,14 +24,6 @@
     }
   }
 
-  async function copyDetail(detail: string) {
-    try {
-      await writeText(detail);
-      appToast.success("Copied");
-    } catch (err) {
-      appToast.error(err, { title: "Couldn't copy the error" });
-    }
-  }
 </script>
 
 {#snippet again(label: string)}
@@ -86,7 +81,9 @@
       {:else if error}
         {@const detail = error.detail}
         {@render again("Try again")}
-        <Button variant="secondary" onclick={() => copyDetail(detail)}>Copy error</Button>
+        <Button variant="secondary" onclick={() => void clip.copy(detail, "Couldn't copy the error")}>
+          <CopyMark copied={clip.copied} label="Copy error" />
+        </Button>
       {:else}
         {@render again("Turn on again")}
         <Button variant="secondary" onclick={() => void goto("/logs")}>See logs</Button>

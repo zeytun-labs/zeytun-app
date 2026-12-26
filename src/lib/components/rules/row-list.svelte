@@ -1,6 +1,7 @@
 <script lang="ts" generics="T extends { id: RowId; name: string }">
   // The list behind the tabs of Rules and DNS. Long lists keep only the rows around the
   // visible part in the page: hundreds of rows made the page slow to open.
+  import { slidingRows } from "$lib/actions/sliding-highlight";
   import type { Snippet } from "svelte";
   import { HugeiconsIcon } from "@hugeicons/svelte";
   import { DragDropVerticalIcon } from "@hugeicons/core-free-icons";
@@ -122,16 +123,16 @@
     {@attach ref}
     role="listitem"
     data-row={item.id}
+    data-item
+    data-active={isOpen || undefined}
     style:height="{rowHeight}px"
     class="group relative flex items-center rounded-2xl pe-3 {isDragging.current
       ? 'bg-muted z-10'
       : isPicked
         ? 'bg-primary-tint'
-        : isOpen
-          ? 'bg-muted'
-          : isAnswer
-            ? 'bg-primary-tint ring-primary/50 ring-1 ring-inset'
-            : 'hover:bg-muted/50'}"
+        : isAnswer && !isOpen
+          ? 'bg-primary-tint ring-primary/50 ring-1 ring-inset'
+          : ''}"
   >
     <span
       class="relative flex shrink-0 items-center justify-center {numbered || movable || view.picking ? 'w-10' : 'w-3'}"
@@ -185,6 +186,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div
   bind:this={list}
+  use:slidingRows
   role="list"
   aria-label={label}
   onpointerdowncapture={beforeDrag}

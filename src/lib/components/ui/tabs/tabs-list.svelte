@@ -37,7 +37,8 @@
 	$effect(() => {
 		if (!ref) return;
 		return slidingHighlight(ref, {
-			blobClass: variant === "line" ? undefined : "bg-primary",
+			active: variant === "line" ? undefined : "bg-primary",
+			radius: "rounded-full",
 		}).destroy;
 	});
 </script>

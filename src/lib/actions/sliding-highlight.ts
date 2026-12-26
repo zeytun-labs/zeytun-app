@@ -1,239 +1,248 @@
-/** Floating pill behind menu/select items. Pointer owns while inside; keyboard when not. */
-const ITEM_SEL =
-  '[data-slot$="-item"], [data-slot$="-trigger"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]';
+/**
+ * The marks behind items that slide from one item to the next: a faint one
+ * that follows the pointer, and one that rests on the chosen item.
+ *
+ * Menus and selects use a single mark for both. Tabs, lists and choosers pass
+ * `active` and get two.
+ */
+const MENU_ITEMS = [
+  '[data-slot$="-item"]',
+  '[data-slot$="-trigger"]',
+  '[role="menuitem"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
+  '[role="option"]',
+].join(",");
 
-// Apply a state suffix to EVERY selector in a list (appending to the joined
-// string would only filter the last one).
-const withSuffix = (suffix: string, items: string) =>
-  items
+/** Chosen: bits-ui's own state, or `data-active` on our own items. */
+const CHOSEN = ['[data-state="active"]', '[data-active]:not([data-active="false"])'];
+
+/** Rows that change places (`animate:flip`) use the same, so both stay together. */
+export const SLIDE_MS = 220;
+const SLIDE_EASING = "cubic-bezier(0.33, 1, 0.68, 1)";
+
+export type SlidingOptions = {
+  /** Look of the mark on the chosen item. Without it one mark does both. */
+  active?: string;
+  /** Look of the mark under the pointer. */
+  hover?: string;
+  /** Corner radius class. */
+  radius?: string;
+  /** What counts as an item. */
+  items?: string;
+  /**
+   * Paint behind plain, unpositioned content. Off for menus and tabs, whose
+   * items are positioned and paint above the mark by themselves.
+   */
+  behind?: boolean;
+};
+
+export function slidingHighlight(node: HTMLElement, options: SlidingOptions = {}) {
+  const items = options.items ?? MENU_ITEMS;
+  const chosen = items
     .split(",")
-    .map((s) => `${s}${suffix}`)
+    .flatMap((item) => CHOSEN.map((state) => item + state))
     .join(",");
+  const withState = (state: string) =>
+    items
+      .split(",")
+      .map((item) => item + state)
+      .join(",");
 
-const BLOB_CLS =
-  "pointer-events-none absolute z-0 transition-[left,width,height,transform,opacity] duration-200 ease-out";
+  if (getComputedStyle(node).position === "static") node.style.position = "relative";
+  if (options.behind) node.style.isolation = "isolate";
 
-export function slidingHighlight(
-  node: HTMLElement,
-  opts: {
-    blobClass?: string;
-    hoverBlobClass?: string;
-    radius?: string;
-    /** Caller-owned item selector for hand-rolled navs that carry no data-slot. */
-    itemSelector?: string;
-  } = {},
-) {
-  // Callers own the corner radius: menus/tabs are rounded-2xl, the sidebars are
-  // rounded-full pills. Two classes of the same specificity can't be resolved by
-  // attribute order, so the default lives here and is overridden, not appended to.
-  const radius = opts.radius ?? "rounded-2xl";
-  const ITEM = opts.itemSelector ?? ITEM_SEL;
-  // Active marker = the design system's own `data-active` variant definition:
-  // `[data-state="active"]` (bits-ui) OR `[data-active]:not([data-active="false"])`
-  // (hand-rolled navs). Harmless for menus/tabs — bits-ui never sets data-active.
-  const ACTIVE_ITEM_SEL = [
-    withSuffix('[data-state="active"]', ITEM),
-    withSuffix('[data-active]:not([data-active="false"])', ITEM),
-  ].join(",");
-  // Two-blob mode (opts.blobClass set): a resting/active blob (e.g. primary
-  // green) that follows the active item + a hover blob (faint) that follows
-  // the pointer. Single-blob mode: one blob does both (menus/select/default).
-  const twoBlobs = !!opts.blobClass;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 
-  if (getComputedStyle(node).position === "static") {
-    node.style.position = "relative";
-  }
-
-  const makeBlob = (cls: string) => {
-    const b = document.createElement("div");
-    b.setAttribute("aria-hidden", "true");
-    b.className = `${BLOB_CLS} ${radius} ${cls}`;
-    b.style.opacity = "0";
-    b.style.top = "0";
-    b.style.willChange = "transform, opacity";
-    return b;
-  };
-
-  // Layout coordinates of el relative to root (padding-box space). Uses
-  // offset* values — NOT getBoundingClientRect() — so ancestor transforms
-  // (content zoom-in animations) can't corrupt the geometry.
-  function offsetWithin(el: HTMLElement, root: HTMLElement) {
+  /** Layout position inside `node`. Not getBoundingClientRect: menus are scaled while they open. */
+  function offsetOf(el: HTMLElement) {
     let left = 0;
     let top = 0;
-    let cur: HTMLElement | null = el;
-    while (cur && cur !== root) {
-      left += cur.offsetLeft;
-      top += cur.offsetTop;
-      const p = cur.offsetParent as HTMLElement | null;
-      if (!p || p === cur || p === root) break;
-      cur = p;
+    let at: HTMLElement | null = el;
+    while (at && at !== node) {
+      left += at.offsetLeft;
+      top += at.offsetTop;
+      at = at.offsetParent as HTMLElement | null;
     }
     return { left, top };
   }
 
-  // mark: this blob is the "selected" indicator — the item under it carries
-  // data-blob-on (callers use it for text contrast). Set inside the rAF so the
-  // text flips as the blob arrives, not as the slide starts.
-  const makePlacer = (blob: HTMLElement, mark = false) => {
-    let raf = 0;
-    let target: HTMLElement | null = null;
-    function place(el: HTMLElement | null) {
-      target = el;
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        if (!el || !node.isConnected || !node.contains(el)) {
-          blob.style.opacity = "0";
-          if (mark) clearBlobMark();
-          return;
-        }
-        // offset* is transform-proof: the content opens with a zoom
-        // (data-open:zoom-in-95) and getBoundingClientRect returns the SCALED
-        // box while animating — a blob placed then stays undersized (gap on
-        // the right) until hover re-measures at scale 1. The blob shares the
-        // transform, so layout values align it exactly at every frame.
-        const { left, top } = offsetWithin(el, node);
-        blob.style.left = `${left}px`;
-        blob.style.width = `${el.offsetWidth}px`;
-        blob.style.height = `${el.offsetHeight}px`;
-        blob.style.transform = `translateY(${top}px)`;
-        blob.style.opacity = "1";
-        if (mark) {
-          clearBlobMark();
-          el.setAttribute("data-blob-on", "");
-        }
-      });
-    }
-    return {
-      place,
-      blob,
-      get target() {
-        return target;
-      },
-    };
-  };
-
-  const clearBlobMark = () =>
-    node
-      .querySelectorAll<HTMLElement>("[data-blob-on]")
-      .forEach((t) => t.removeAttribute("data-blob-on"));
-
-  const blobs: HTMLElement[] = [];
-  const hover = makePlacer(makeBlob(opts.hoverBlobClass ?? "bg-foreground/10"));
-  blobs.push(hover.blob);
-  node.prepend(hover.blob);
-
-  let active: ReturnType<typeof makePlacer> | null = null;
-  if (twoBlobs) {
-    const b = makeBlob(opts.blobClass!);
-    blobs.push(b);
-    // Both blobs precede the triggers in tree order (paint under trigger
-    // text); active is inserted after hover so it paints above it.
-    node.insertBefore(b, hover.blob.nextSibling);
-    active = makePlacer(b, true);
-  }
-
-  let pointerInside = false;
-
-  function keyboardItem(): HTMLElement | null {
-    return (
-      node.querySelector<HTMLElement>(withSuffix("[data-highlighted]", ITEM)) ??
-      node.querySelector<HTMLElement>(withSuffix(":focus", ITEM)) ??
-      node.querySelector<HTMLElement>(ACTIVE_ITEM_SEL)
+  /** True while a row travels to a new place; the mark then goes along. */
+  const isTravelling = (el: HTMLElement) =>
+    [el, el.parentElement].some((part) =>
+      part?.getAnimations().some((animation) => !(animation instanceof CSSTransition) && !(animation instanceof CSSAnimation)),
     );
-  }
 
-  function itemFromEvent(e: Event): HTMLElement | null {
-    const t = (e.target as Element | null)?.closest?.(ITEM);
-    return t instanceof HTMLElement && node.contains(t) ? t : null;
-  }
+  function makeMark(look: string, isActive: boolean) {
+    const mark = document.createElement("div");
+    mark.setAttribute("aria-hidden", "true");
+    mark.dataset.slidingMark = "";
+    mark.className = `pointer-events-none absolute top-0 left-0 ${options.behind ? "-z-1" : "z-0"} ${options.radius ?? "rounded-2xl"} ${look}`;
+    mark.style.opacity = "0";
+    let target: HTMLElement | null = null;
+    let shown = false;
+    let box = "";
+    let slidesUntil = 0;
 
-  function activeItem(): HTMLElement | null {
-    return node.querySelector<HTMLElement>(ACTIVE_ITEM_SEL);
-  }
-
-  function onPointerMove(e: PointerEvent) {
-    pointerInside = true;
-    const item = itemFromEvent(e);
-    if (!item) return;
-    if (active) {
-      // Hover blob follows only NON-active items — hovering the active tab
-      // keeps the resting (primary) blob clean.
-      if (item.matches(ACTIVE_ITEM_SEL)) {
-        hover.place(null);
-      } else if (item !== hover.target) {
-        hover.place(item);
+    /** `el` null hides it where it is. */
+    function place(el: HTMLElement | null) {
+      if (!mark.isConnected) node.prepend(mark);
+      if (!el || !el.offsetWidth) {
+        target = null;
+        if (shown) {
+          mark.style.transition = "opacity 150ms ease-out";
+          mark.style.opacity = "0";
+          shown = false;
+        }
+        return;
       }
-    } else if (item !== hover.target) {
-      hover.place(item);
+      const { left, top } = offsetOf(el);
+      const next = `${left},${top},${el.offsetWidth},${el.offsetHeight}`;
+      if (shown && el === target && next === box) return;
+      // Slide only from item to item. Showing up, or an item that was moved
+      // or resized by the page, must not leave the mark trailing behind.
+      // An item that still grows when the mark is on its way is followed too.
+      const now = performance.now();
+      const leaves = shown && !reduced.matches && (el !== target || isTravelling(el));
+      if (leaves) slidesUntil = now + SLIDE_MS;
+      const slides = leaves || now < slidesUntil;
+      const move = slides
+        ? ["transform", "width", "height"].map((name) => `${name} ${SLIDE_MS}ms ${SLIDE_EASING}`).join(", ") + ", "
+        : "";
+      mark.style.transition = `${move}opacity 150ms ease-out`;
+      mark.style.transform = `translate(${left}px, ${top}px)`;
+      mark.style.width = `${el.offsetWidth}px`;
+      mark.style.height = `${el.offsetHeight}px`;
+      mark.style.opacity = "1";
+      target = el;
+      shown = true;
+      box = next;
+      if (isActive && !el.hasAttribute("data-blob-on")) {
+        clearOn();
+        // For text that needs another color on the mark.
+        el.setAttribute("data-blob-on", "");
+      }
     }
+
+    node.prepend(mark);
+    return { mark, place };
   }
 
-  function onPointerLeave() {
-    pointerInside = false;
-    const rest = activeItem();
-    if (active) {
-      hover.place(null);
-      if (rest) active.place(rest);
-    } else if (rest) {
-      hover.place(rest);
-    }
+  const clearOn = () =>
+    node.querySelectorAll("[data-blob-on]").forEach((el) => el.removeAttribute("data-blob-on"));
+
+  const active = options.active ? makeMark(options.active, true) : null;
+  // Prepended last, so it paints below the active one.
+  const hover = makeMark(options.hover ?? "bg-foreground/10", false);
+
+  let pointer: { x: number; y: number } | null = null;
+  let frame = 0;
+  let later: ReturnType<typeof setTimeout> | undefined;
+
+  const itemAt = (target: EventTarget | null) => {
+    const item = target instanceof Element ? target.closest<HTMLElement>(items) : null;
+    return item && node.contains(item) ? item : null;
+  };
+  const chosenItem = () => node.querySelector<HTMLElement>(chosen);
+
+  /** Put both marks where they belong now. */
+  function sync() {
+    frame = 0;
+    const rest = chosenItem();
+    active?.place(rest);
+    if (active && !rest) clearOn();
+
+    const pointed = pointer ? itemAt(document.elementFromPoint(pointer.x, pointer.y)) : null;
+    const wanted =
+      pointed ??
+      node.querySelector<HTMLElement>(`${withState("[data-highlighted]")},${withState("[data-selected]")}`) ??
+      node.querySelector<HTMLElement>(withState(":focus-visible")) ??
+      (active ? null : rest);
+    const usable = wanted && !wanted.matches(':disabled, [aria-disabled="true"], [data-disabled]');
+    // The chosen one already stands out.
+    hover.place(usable && !(active && wanted.matches(chosen)) ? wanted : null);
+  }
+  const schedule = () => (frame ||= requestAnimationFrame(sync));
+
+  function onPointer(event: PointerEvent) {
+    if (event.pointerType === "touch") return;
+    pointer = { x: event.clientX, y: event.clientY };
+    schedule();
+  }
+  function onLeave() {
+    pointer = null;
+    schedule();
   }
 
-  function onFocusIn(e: FocusEvent) {
-    if (pointerInside) return;
-    const item = itemFromEvent(e);
-    if (!item) return;
-    // Keyboard focus reads as hover; the active blob is state-driven only.
-    if (active) {
-      if (item.matches(ACTIVE_ITEM_SEL)) hover.place(null);
-      else hover.place(item);
-    } else {
-      hover.place(item);
+  const observer = new MutationObserver((changes) => {
+    if (changes.every((change) => [...change.addedNodes, ...change.removedNodes].some((el) => el === hover.mark || el === active?.mark))) return;
+    schedule();
+    // Rows may still be on their way under a pointer that stands still.
+    if (pointer) {
+      clearTimeout(later);
+      later = setTimeout(schedule, SLIDE_MS + 40);
     }
-  }
-
-  function onScroll() {
-    if (hover.target) hover.place(hover.target);
-    if (active?.target) active.place(active.target);
-  }
-
-  const mo = new MutationObserver(() => {
-    if (active) {
-      // The active blob is state-driven — it must follow data-state changes
-      // even while the pointer is inside (a real click activates a tab).
-      // The hover blob is pointer-owned; the MO never snaps it.
-      const k = keyboardItem();
-      if (k) active.place(k);
-      return;
-    }
-    if (pointerInside) return; // avoid snap-back while hovering
-    const k = keyboardItem();
-    if (k) hover.place(k);
   });
-  mo.observe(node, {
+  observer.observe(node, {
     attributes: true,
-    attributeFilter: ["data-highlighted", "data-state", "data-active"],
+    attributeFilter: ["data-highlighted", "data-selected", "data-state", "data-active", "disabled"],
+    childList: true,
     subtree: true,
   });
+  const sizes = new ResizeObserver(schedule);
+  sizes.observe(node);
 
-  node.addEventListener("pointermove", onPointerMove);
-  node.addEventListener("pointerleave", onPointerLeave);
-  node.addEventListener("focusin", onFocusIn);
-  node.addEventListener("scroll", onScroll, { passive: true });
+  node.addEventListener("pointerover", onPointer);
+  node.addEventListener("pointermove", onPointer, { passive: true });
+  node.addEventListener("pointerleave", onLeave);
+  node.addEventListener("focusin", schedule);
+  node.addEventListener("focusout", schedule);
 
-  // Rest on an already-active item (tabs) instead of waiting for hover/focus.
-  const initial = activeItem();
-  if (initial) (active ?? hover).place(initial);
+  schedule();
 
   return {
     destroy() {
-      mo.disconnect();
-      node.removeEventListener("pointermove", onPointerMove);
-      node.removeEventListener("pointerleave", onPointerLeave);
-      node.removeEventListener("focusin", onFocusIn);
-      node.removeEventListener("scroll", onScroll);
-      clearBlobMark();
-      blobs.forEach((b) => b.remove());
+      observer.disconnect();
+      sizes.disconnect();
+      cancelAnimationFrame(frame);
+      clearTimeout(later);
+      node.removeEventListener("pointerover", onPointer);
+      node.removeEventListener("pointermove", onPointer);
+      node.removeEventListener("pointerleave", onLeave);
+      node.removeEventListener("focusin", schedule);
+      node.removeEventListener("focusout", schedule);
+      clearOn();
+      hover.mark.remove();
+      active?.mark.remove();
     },
   };
 }
+
+const ITEM = "[data-item]";
+
+/** For lists of rows: mark each row with `data-item`, the open one with `data-active`. */
+export const slidingRows = (node: HTMLElement) =>
+  slidingHighlight(node, { items: ITEM, active: "bg-muted", hover: "bg-muted/50", behind: true });
+
+/** The same for choosers, where the chosen one is green. */
+export const slidingChoices = (node: HTMLElement) =>
+  slidingHighlight(node, { items: ITEM, active: "bg-primary-tint", hover: "bg-muted/60", behind: true });
+
+/** Small round filters in one line. */
+export const slidingChips = (node: HTMLElement) =>
+  slidingHighlight(node, {
+    items: ITEM,
+    active: "bg-muted",
+    hover: "bg-muted/50",
+    radius: "rounded-full",
+    behind: true,
+  });
+
+/** Round filters that look like tabs. */
+export const slidingPills = (node: HTMLElement) =>
+  slidingHighlight(node, {
+    items: ITEM,
+    active: "bg-primary",
+    radius: "rounded-full",
+    behind: true,
+  });

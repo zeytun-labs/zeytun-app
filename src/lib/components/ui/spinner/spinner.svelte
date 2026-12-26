@@ -15,7 +15,7 @@
   {role}
   aria-label={ariaLabel}
   class={cn(
-    "size-4 animate-spin rounded-full border-2 border-primary/30 border-t-primary",
+    "size-4 animate-spin rounded-full border-2 border-current/30 border-t-current",
     className,
   )}
   {...restProps}

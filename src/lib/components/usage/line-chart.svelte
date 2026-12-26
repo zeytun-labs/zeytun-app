@@ -73,8 +73,10 @@
         <line x2={width} y1={line} y2={line} class="stroke-border" stroke-dasharray="3 4" />
       {/each}
       <line x2={width} y1={height - 0.5} y2={height - 0.5} class="stroke-border" />
-      <path d={fill} fill="url(#{id}-dots)" opacity="0.55" />
-      <path d={stroke} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+      <g class="reveal-x">
+        <path d={fill} fill="url(#{id}-dots)" opacity="0.55" />
+        <path d={stroke} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+      </g>
       {#if hovered !== null || mark}
         <line x1={x(at)} x2={x(at)} y2={height} class="stroke-chart-3" stroke-dasharray={hovered === null ? "3 4" : null} />
       {/if}
@@ -85,7 +87,7 @@
   <div class="text-muted-foreground relative mt-2 h-4 text-xs tabular-nums" aria-hidden="true">
     {#each axis as { at, text }, i (at)}
       <span
-        class="absolute {i === 0 ? '' : i === axis.length - 1 ? '-translate-x-full' : '-translate-x-1/2'}"
+        class="absolute whitespace-nowrap {i === 0 ? '' : i === axis.length - 1 ? '-translate-x-full' : '-translate-x-1/2'}"
         style:left={i === 0 ? 0 : i === axis.length - 1 ? "100%" : `${(at / Math.max(1, values.length - 1)) * 100}%`}
       >
         {text}

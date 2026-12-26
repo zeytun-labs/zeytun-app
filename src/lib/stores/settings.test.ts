@@ -25,6 +25,13 @@ describe("migrateSettings", () => {
     expect(migrated.receivePrereleaseUpdates).toBe(false);
   });
 
+  it("keeps the chosen pet and replaces one that no longer exists", () => {
+    expect(migrateSettings({ pet: "mole" }).pet).toBe("mole");
+    expect(migrateSettings({ pet: "off" }).pet).toBe("off");
+    expect(migrateSettings({ pet: "turtle" as never }).pet).toBe(defaultSettings.pet);
+    expect(migrateSettings({}).pet).toBe("fox");
+  });
+
   it("keeps turning on when Zeytun opens for people who never chose", () => {
     const migrated = migrateSettings({ settingsVersion: SETTINGS_VERSION });
     expect(migrated.openAs).toBe("last");

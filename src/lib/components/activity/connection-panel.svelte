@@ -61,7 +61,7 @@
   ]);
 </script>
 
-<Panel title={site} subtitle={kind === "closed" ? `${app}, closed` : app}>
+<Panel swap={conn.id} title={site} subtitle={kind === "closed" ? `${app}, closed` : app}>
   {#snippet icon()}
     <ProcessIcon name={conn.processName} path={conn.processPath} class="size-10 shrink-0" />
   {/snippet}

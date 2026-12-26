@@ -60,7 +60,7 @@
       <svg
         {width}
         {height}
-        class="block"
+        class="reveal-x block"
         role="img"
         aria-label="How much each app sent through each group"
       >

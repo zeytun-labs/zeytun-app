@@ -9,6 +9,7 @@
     ReloadIcon,
     Tick02Icon,
   } from "@hugeicons/core-free-icons";
+  import { enter } from "$lib/actions/enter";
   import HomeCard from "$lib/components/home/home-card.svelte";
   import { Button } from "$lib/components/ui/button";
   import { Spinner } from "$lib/components/ui/spinner";
@@ -40,7 +41,7 @@
 
   <div class="flex min-h-0 flex-1 flex-col gap-6 thin-scroll ps-6 pe-4 pb-4" aria-live="polite">
     {#if answer && result}
-      <div class="flex items-center gap-4 rounded-[20px] px-4.5 py-4 {tint}">
+      <div use:enter class="flex items-center gap-4 rounded-[20px] px-4.5 py-4 {tint}">
         {#if answer.kind === "yes"}
           <span class="bg-primary text-primary-foreground flex size-8 shrink-0 items-center justify-center rounded-full">
             <HugeiconsIcon icon={Tick02Icon} class="size-4.5" />
@@ -79,7 +80,7 @@
       <div class="flex flex-1 flex-col items-center justify-center gap-4 py-6 text-center">
         <span class="bg-muted flex size-14 items-center justify-center rounded-2xl">
           {#if running}
-            <Spinner class="size-6" />
+            <Spinner class="text-primary size-6" />
           {:else}
             <HugeiconsIcon icon={GameController03Icon} class="text-muted-foreground size-6.5" />
           {/if}

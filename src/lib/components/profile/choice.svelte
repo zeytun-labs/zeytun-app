@@ -1,4 +1,5 @@
 <script lang="ts" generics="T extends string">
+  import { slidingChoices } from "$lib/actions/sliding-highlight";
   import { WELL } from "$lib/components/servers/look";
   import Mark from "$lib/components/servers/mark.svelte";
 
@@ -21,7 +22,7 @@
 
 <div>
   <h3 class="mb-2.5 text-[13px] font-medium">{label}</h3>
-  <div class={WELL} role="radiogroup" tabindex="-1" aria-label={label} {onkeydown}>
+  <div use:slidingChoices class={WELL} role="radiogroup" tabindex="-1" aria-label={label} {onkeydown}>
     {#each options as option (option.value)}
       {@const on = option.value === value}
       <button
@@ -30,9 +31,9 @@
         aria-checked={on}
         tabindex={on ? 0 : -1}
         onclick={() => (value = option.value)}
-        class="focus-visible:ring-ring flex min-h-13 w-full items-center gap-3 rounded-2xl px-3.5 py-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset {on
-          ? 'bg-primary-tint'
-          : 'hover:bg-muted/60'}"
+        class="focus-visible:ring-ring flex min-h-13 w-full items-center gap-3 rounded-2xl px-3.5 py-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset"
+data-item
+data-active={on || undefined}
       >
         <span class="min-w-0 flex-1">
           <span class="block truncate text-[13px] font-medium">{option.title}</span>

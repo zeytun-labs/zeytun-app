@@ -1,5 +1,6 @@
 <script lang="ts">
   // Where a rule sends things: a group, one server, or no server at all.
+  import { slidingChoices } from "$lib/actions/sliding-highlight";
   import { slide } from "svelte/transition";
   import { prefersReducedMotion } from "svelte/motion";
   import { HugeiconsIcon } from "@hugeicons/svelte";
@@ -44,7 +45,7 @@
 <div>
   <h3 class="mb-2.5 text-[13px] font-medium">{label}</h3>
   <div class={WELL}>
-    <div role="radiogroup" aria-label={label}>
+    <div use:slidingChoices role="radiogroup" aria-label={label}>
       {#each rows as tag (tag)}
         {@const on = tag === value}
         <button
@@ -52,9 +53,9 @@
           role="radio"
           aria-checked={on}
           onclick={() => !on && onpick(tag)}
-          class="focus-visible:ring-ring flex min-h-12.5 w-full items-center gap-3 rounded-2xl px-3 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset {on
-            ? 'bg-primary-tint'
-            : 'hover:bg-muted/60'}"
+          class="focus-visible:ring-ring flex min-h-12.5 w-full items-center gap-3 rounded-2xl px-3 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset"
+data-item
+data-active={on || undefined}
         >
           <Dot to={tag} />
           <span class="min-w-0 flex-1">

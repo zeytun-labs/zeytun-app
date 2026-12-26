@@ -7,9 +7,15 @@
 
 <span
   aria-hidden="true"
-  class="flex size-4.5 shrink-0 items-center justify-center rounded-full {on
-    ? 'bg-primary text-primary-foreground'
-    : 'border-chart-3 border-[1.5px]'}"
+  class="flex size-4.5 shrink-0 items-center justify-center rounded-full border-[1.5px] transition-colors duration-200 {on
+    ? 'bg-primary text-primary-foreground border-primary'
+    : 'border-chart-3'}"
 >
-  {#if on}<HugeiconsIcon icon={Tick02Icon} strokeWidth={2.5} class="size-3" />{/if}
+  <HugeiconsIcon
+    icon={Tick02Icon}
+    strokeWidth={2.5}
+    class="size-3 transition-[scale,opacity] duration-200 ease-out motion-reduce:transition-none {on
+      ? ''
+      : 'scale-50 opacity-0'}"
+  />
 </span>
