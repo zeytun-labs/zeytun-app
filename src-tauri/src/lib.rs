@@ -179,26 +179,36 @@ pub const INSPECTOR_RECENT_CAP: usize = 1000;
 /// Shared, lazily-connected gRPC channel to the zeytun-core daemon. `connect_lazy`
 /// must run inside a Tokio runtime (it spawns a background connector), so the
 /// channel is built on first command use rather than at app setup — the setup
-/// hook runs on the main thread with no reactor.
+/// hook runs on the main thread with no reactor. It is rebuilt when the core
+/// was started on another port (see `core::control_ports`).
 pub struct GrpcState {
-    channel: tokio::sync::OnceCell<tonic::transport::Channel>,
+    channel: std::sync::Mutex<Option<(u16, tonic::transport::Channel)>>,
 }
 
 impl GrpcState {
     fn new() -> Self {
         Self {
-            channel: tokio::sync::OnceCell::new(),
+            channel: std::sync::Mutex::new(None),
         }
     }
 
     async fn channel(&self) -> tonic::transport::Channel {
-        self.channel
-            .get_or_init(|| async {
-                tonic::transport::Channel::from_static(crate::core::constants::GRPC_API_ENDPOINT)
-                    .connect_lazy()
-            })
-            .await
-            .clone()
+        let port = crate::core::control_ports::grpc();
+        let mut cached = self
+            .channel
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((cached_port, channel)) = cached.as_ref() {
+            if *cached_port == port {
+                return channel.clone();
+            }
+        }
+        let channel =
+            tonic::transport::Endpoint::from_shared(crate::core::control_ports::grpc_endpoint())
+                .expect("loopback gRPC endpoint is a valid URI")
+                .connect_lazy();
+        *cached = Some((port, channel.clone()));
+        channel
     }
 }
 

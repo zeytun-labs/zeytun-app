@@ -30,7 +30,7 @@ pub const QUEUE_EVENT: &str = "connection-ask-queue";
 const DEFAULT_TIMEOUT_MS: u64 = 60_000;
 /// Keep the window up this long after the queue empties so the card's leave
 /// transition can play (longer than `LEAVE_MS` in the page).
-const HIDE_DELAY: Duration = Duration::from_millis(200);
+const HIDE_DELAY: Duration = Duration::from_millis(300);
 /// How long the "rule added" message with its Undo stays.
 const ANSWER_SHOWN: Duration = Duration::from_secs(7);
 /// The card plus room for its shadow on every side.

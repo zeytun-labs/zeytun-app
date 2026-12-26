@@ -1,6 +1,7 @@
 pub mod auto_update;
 pub mod compiler;
 pub mod constants;
+pub mod control_ports;
 pub mod daemon;
 pub mod dns_config;
 pub mod dto;

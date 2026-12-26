@@ -63,7 +63,7 @@ impl ZeytunCoreConfigBuilder {
         let services = vec![Service {
             service_type: "api".to_string(),
             listen: Some("127.0.0.1".to_string()),
-            listen_port: Some(crate::core::constants::GRPC_API_PORT),
+            listen_port: Some(crate::core::control_ports::grpc()),
             secret: Some("ZEYTUN-API-SECRET".to_string()),
         }];
 
@@ -525,7 +525,7 @@ impl ZeytunCoreConfigBuilder {
             listen: Some(format!(
                 "{}:{}",
                 crate::core::constants::LOCALHOST,
-                crate::core::constants::V2RAY_API_PORT
+                crate::core::control_ports::v2ray()
             )),
             stats: Some(V2RayApiStats {
                 enabled: Some(true),
@@ -557,12 +557,12 @@ impl ZeytunCoreConfigBuilder {
     pub fn default_clash_controller(&self, inbound_mode: &RuntimeInboundMode) -> String {
         let listen = &inbound_mode.mixed.listen;
         if !listen.is_empty() {
-            format!("{}:{}", listen, crate::core::constants::CLASH_API_PORT)
+            format!("{}:{}", listen, crate::core::control_ports::clash())
         } else {
             format!(
                 "{}:{}",
                 crate::core::constants::LOCALHOST,
-                crate::core::constants::CLASH_API_PORT
+                crate::core::control_ports::clash()
             )
         }
     }
