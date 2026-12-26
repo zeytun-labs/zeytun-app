@@ -15,6 +15,9 @@ PLATFORMS = {
                   core_target="macos-aarch64", bundles="app,dmg", installer="dmg/*.dmg"),
     "windows": dict(name="Windows", runner="windows-2025", target="x86_64-pc-windows-msvc",
                     core_target="windows-x86_64", bundles="nsis", installer="nsis/*-setup.exe"),
+    # AppImage updates itself; the .deb is for people who prefer apt-managed files.
+    "linux": dict(name="Linux", runner="ubuntu-22.04", target="x86_64-unknown-linux-gnu",
+                  core_target="linux-x86_64", bundles="appimage,deb", installer="appimage/*.AppImage"),
 }
 FRONTEND_CONFIG = {
     "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json",
@@ -66,6 +69,8 @@ def select_plan(changed: list[str], *, full=False, installers=False,
             packages.add("windows")
         elif path.startswith("src-tauri/icons/dock/") or path in {"src-tauri/icons/icon.icns", "src-tauri/Assets.car", "scripts/native-resources.sh"}:
             packages.add("macos")
+        elif path.startswith("src-tauri/linux/"):
+            packages.add("linux")
         elif path.startswith(("src/", "static/")):
             frontend_tests = True
             native.update(PLATFORMS)  # Embed the changed UI and exercise each WebView.

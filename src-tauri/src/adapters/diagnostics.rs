@@ -218,7 +218,28 @@ fn read_net_config() -> NetConfig {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(target_os = "linux")]
+fn read_net_config() -> NetConfig {
+    use crate::adapters::linux_net;
+    let route = linux_net::default_route();
+    let iface = route.as_ref().map(|(iface, _)| iface.clone());
+    let ipv4_address = iface
+        .as_deref()
+        .and_then(|i| linux_net::interface_address(i, false));
+    let ipv6_address = iface
+        .as_deref()
+        .and_then(|i| linux_net::interface_address(i, true));
+    NetConfig {
+        ipv6_interface: ipv6_address.as_ref().and(iface.clone()),
+        ipv4_interface: iface,
+        ipv4_address,
+        ipv4_router: route.map(|(_, gateway)| gateway),
+        ipv6_address,
+        dns_server: linux_net::dns_server(),
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 fn read_net_config() -> NetConfig {
     NetConfig {
         ipv4_interface: None,
@@ -289,7 +310,12 @@ fn ping_host(host: &str, local_ip: Option<&str>) -> Option<u64> {
     parse_ping_time(&stdout)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(target_os = "linux")]
+fn ping_host(host: &str, local_ip: Option<&str>) -> Option<u64> {
+    crate::adapters::linux_net::ping(host, local_ip)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 fn ping_host(_host: &str, _local_ip: Option<&str>) -> Option<u64> {
     None
 }

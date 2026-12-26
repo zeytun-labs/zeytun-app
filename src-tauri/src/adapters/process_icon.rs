@@ -537,7 +537,33 @@ unsafe fn hicon_to_png(
     Ok(png_bytes)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+/// Renders the app's theme icon (SVG or PNG) through gdk-pixbuf, which is
+/// thread-safe, unlike GTK's icon theme. `process_path` is a `.desktop` entry
+/// from `process_resolve`, or a program path looked up among the entries.
+#[cfg(target_os = "linux")]
+fn extract_icon_png(process_path: &str) -> Result<Vec<u8>, crate::error::CommandError> {
+    use crate::adapters::linux_apps;
+    use crate::error::CommandError;
+    let app = if process_path.ends_with(".desktop") {
+        std::fs::read_to_string(process_path)
+            .ok()
+            .and_then(|text| linux_apps::parse_desktop_entry(&text, Path::new(process_path)))
+    } else {
+        linux_apps::find(process_path).cloned()
+    };
+    let icon = app
+        .and_then(|app| app.icon)
+        .and_then(|icon| linux_apps::icon_file(&icon))
+        .ok_or_else(|| CommandError::Internal(format!("No icon found for {process_path}")))?;
+    let pixbuf =
+        gdk_pixbuf::Pixbuf::from_file_at_scale(&icon, ICON_PX as i32, ICON_PX as i32, true)
+            .map_err(|e| CommandError::Internal(format!("Cannot read {}: {e}", icon.display())))?;
+    pixbuf
+        .save_to_bufferv("png", &[])
+        .map_err(|e| CommandError::Internal(e.to_string()))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 fn extract_icon_png(process_path: &str) -> Result<Vec<u8>, crate::error::CommandError> {
     let _ = process_path;
     Err(crate::error::CommandError::Internal(

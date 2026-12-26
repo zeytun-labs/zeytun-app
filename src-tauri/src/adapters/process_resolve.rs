@@ -67,6 +67,8 @@ fn app_bundles() -> &'static Vec<PathBuf> {
     })
 }
 
+// Linux finds apps through `linux_apps`, so nothing here pushes on Linux.
+#[cfg_attr(target_os = "linux", allow(clippy::only_used_in_recursion))]
 fn collect_apps(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     if depth > 4 {
         return;
@@ -201,6 +203,33 @@ fn name_from_regex(value: &str) -> String {
 /// Map a rule kind/value to `(display_name, process_path)`. `process_path` is
 /// empty when nothing usable was found (icon extraction is skipped then).
 pub fn resolve_process(kind: &str, value: &str) -> (String, String) {
+    // Linux apps are .desktop entries, not bundles; the entry's path doubles
+    // as the icon source for `process_icon`.
+    #[cfg(target_os = "linux")]
+    match kind {
+        "PROCESS-NAME" | "PROCESS-PATH" => {
+            if let Some(app) = crate::adapters::linux_apps::find(value) {
+                return (
+                    app.name.clone(),
+                    app.desktop_path.to_string_lossy().into_owned(),
+                );
+            }
+        }
+        "PROCESS-PATH-REGEX" => {
+            if let Ok(re) = regex::Regex::new(value) {
+                if let Some(app) = crate::adapters::linux_apps::apps()
+                    .iter()
+                    .find(|app| app.exec.as_deref().is_some_and(|e| re.is_match(e)))
+                {
+                    return (
+                        app.name.clone(),
+                        app.desktop_path.to_string_lossy().into_owned(),
+                    );
+                }
+            }
+        }
+        _ => {}
+    }
     resolve_process_with_bundles(kind, value, || app_bundles())
 }
 

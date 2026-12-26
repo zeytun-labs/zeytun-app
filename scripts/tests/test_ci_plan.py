@@ -40,10 +40,10 @@ class SelectionTests(unittest.TestCase):
                 self.assertFalse(result["native"])
                 self.assertFalse(result["rust"])
 
-    def test_frontend_change_builds_both_webviews_without_retesting_rust(self):
+    def test_frontend_change_builds_every_webview_without_retesting_rust(self):
         result = plan.select_plan(["src/routes/+page.svelte"])
         self.assertTrue(result["frontend_tests"])
-        self.assertEqual({e["platform"] for e in result["matrix"]["include"]}, {"macos", "windows"})
+        self.assertEqual({e["platform"] for e in result["matrix"]["include"]}, {"macos", "windows", "linux"})
         self.assertTrue(all(not e["checks"] and not e["package"] for e in result["matrix"]["include"]))
 
     def test_rust_change_builds_frontend_without_repeating_frontend_checks(self):
@@ -55,7 +55,8 @@ class SelectionTests(unittest.TestCase):
 
     def test_platform_packaging_inputs_select_only_the_affected_installer(self):
         for path, platform in (("src-tauri/nsis/custom.nsh", "windows"), ("src-tauri/icons/icon.ico", "windows"),
-                               ("scripts/native-resources.ps1", "windows"), ("src-tauri/Assets.car", "macos")):
+                               ("scripts/native-resources.ps1", "windows"), ("src-tauri/Assets.car", "macos"),
+                               ("src-tauri/linux/zeytun.desktop", "linux")):
             with self.subTest(path=path):
                 entries = plan.select_plan([path])["matrix"]["include"]
                 self.assertEqual(len(entries), 1)
@@ -75,10 +76,10 @@ class SelectionTests(unittest.TestCase):
                      "src-tauri/Cargo.toml", "rust-toolchain.toml"):
             with self.subTest(path=path):
                 entries = plan.select_plan([path])["matrix"]["include"]
-                self.assertEqual(len(entries), 2)
+                self.assertEqual(len(entries), len(plan.PLATFORMS))
                 self.assertTrue(all(e["checks"] and not e["package"] and e["profile"] == "debug" for e in entries))
         entries = plan.select_plan(["package.json"])["matrix"]["include"]
-        self.assertEqual(len(entries), 2)
+        self.assertEqual(len(entries), len(plan.PLATFORMS))
         self.assertTrue(all(not e["checks"] and not e["package"] for e in entries))
         self.assertFalse(plan.select_plan([".github/workflows/resource-health.yml"])["native"])
 
@@ -104,7 +105,7 @@ class SelectionTests(unittest.TestCase):
                 result = plan.select_plan(paths, release_installers=True)
                 self.assertTrue(result["frontend_tests"])
                 entries = result["matrix"]["include"]
-                self.assertEqual(len(entries), 2)
+                self.assertEqual(len(entries), len(plan.PLATFORMS))
                 self.assertTrue(all(e["checks"] and e["package"] and e["profile"] == "release" for e in entries))
 
     def test_invalid_input_cannot_silently_disable_checks(self):

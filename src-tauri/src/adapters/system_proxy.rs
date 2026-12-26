@@ -248,10 +248,156 @@ impl SystemProxyManager {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+/// Linux has no single system proxy: GNOME-based desktops (GNOME, Unity,
+/// Cinnamon, MATE, Budgie) read `org.gnome.system.proxy`, KDE reads
+/// `kioslaverc`. Zeytun sets every one it finds; browsers and most apps follow
+/// the desktop's setting.
+#[cfg(target_os = "linux")]
+impl SystemProxyManager {
+    const IGNORE_HOSTS: [&'static str; 4] = ["localhost", "127.0.0.0/8", "::1", "*.local"];
+
+    fn apply_enable(&self, host: &str, port: u16) -> Result<(), String> {
+        let host = normalize_proxy_host(host);
+        let mut applied = false;
+        if let Some(gsettings) = linux_tool("gsettings") {
+            let ignore = format!(
+                "[{}]",
+                Self::IGNORE_HOSTS.map(|h| format!("'{h}'")).join(", ")
+            );
+            let port = port.to_string();
+            for schema in ["http", "https", "socks"] {
+                let schema = format!("org.gnome.system.proxy.{schema}");
+                run_linux(&gsettings, &["set", &schema, "host", host])?;
+                run_linux(&gsettings, &["set", &schema, "port", &port])?;
+            }
+            run_linux(
+                &gsettings,
+                &["set", "org.gnome.system.proxy", "ignore-hosts", &ignore],
+            )?;
+            // Set the mode last, once the addresses it points to are in place.
+            run_linux(
+                &gsettings,
+                &["set", "org.gnome.system.proxy", "mode", "manual"],
+            )?;
+            applied = true;
+        }
+        if let Some(kwrite) = kde_config_tool() {
+            let http = format!("http://{host} {port}");
+            let socks = format!("socks://{host} {port}");
+            let ignore = Self::IGNORE_HOSTS.join(",");
+            for (key, value) in [
+                ("httpProxy", http.as_str()),
+                ("httpsProxy", http.as_str()),
+                ("socksProxy", socks.as_str()),
+                ("NoProxyFor", ignore.as_str()),
+                ("ProxyType", "1"),
+            ] {
+                run_kde(&kwrite, key, value)?;
+            }
+            notify_kde();
+            applied = true;
+        }
+        if applied {
+            Ok(())
+        } else {
+            Err(format!(
+                "This desktop has no proxy setting Zeytun can change. Use TUN, or set your apps' proxy to {host}:{port}."
+            ))
+        }
+    }
+
+    fn apply_disable(&self) -> Result<(), String> {
+        let mut result = Ok(());
+        if let Some(gsettings) = linux_tool("gsettings") {
+            result = run_linux(
+                &gsettings,
+                &["set", "org.gnome.system.proxy", "mode", "none"],
+            );
+        }
+        if let Some(kwrite) = kde_config_tool() {
+            // Try KDE even when GNOME failed: both may be in use.
+            let kde = run_kde(&kwrite, "ProxyType", "0");
+            notify_kde();
+            result = result.and(kde);
+        }
+        result
+    }
+}
+
+/// A tool on `PATH`, or `None` when this desktop does not have it.
+#[cfg(target_os = "linux")]
+fn linux_tool(name: &str) -> Option<PathBuf> {
+    std::env::var_os("PATH")?
+        .to_str()?
+        .split(':')
+        .map(|dir| Path::new(dir).join(name))
+        .find(|path| path.is_file())
+}
+
+/// Plasma 6 ships `kwriteconfig6`, Plasma 5 `kwriteconfig5`. Only used on a
+/// KDE session, so a stray binary elsewhere does not get a kioslaverc written.
+#[cfg(target_os = "linux")]
+fn kde_config_tool() -> Option<PathBuf> {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    if !desktop.split(':').any(|d| d.eq_ignore_ascii_case("KDE")) {
+        return None;
+    }
+    linux_tool("kwriteconfig6").or_else(|| linux_tool("kwriteconfig5"))
+}
+
+#[cfg(target_os = "linux")]
+fn run_linux(tool: &Path, args: &[&str]) -> Result<(), String> {
+    let output = std::process::Command::new(tool)
+        .args(args)
+        .output()
+        .map_err(|e| format!("Failed to run {}: {e}", tool.display()))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} {} failed: {}",
+            tool.display(),
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn run_kde(tool: &Path, key: &str, value: &str) -> Result<(), String> {
+    run_linux(
+        tool,
+        &[
+            "--file",
+            "kioslaverc",
+            "--group",
+            "Proxy Settings",
+            "--key",
+            key,
+            value,
+        ],
+    )
+}
+
+/// Running KDE apps reread `kioslaverc` only when told to.
+#[cfg(target_os = "linux")]
+fn notify_kde() {
+    if let Some(dbus) = linux_tool("dbus-send") {
+        let _ = std::process::Command::new(dbus)
+            .args([
+                "--type=signal",
+                "/KIO/Scheduler",
+                "org.kde.KIO.Scheduler.reparseSlaveConfiguration",
+                "string:",
+            ])
+            .output();
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 impl SystemProxyManager {
     fn apply_enable(&self, _host: &str, _port: u16) -> Result<(), String> {
-        Ok(())
+        Err("System proxy is not supported on this system.".into())
     }
 
     fn apply_disable(&self) -> Result<(), String> {

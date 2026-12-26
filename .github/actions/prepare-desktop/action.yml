@@ -16,6 +16,16 @@ inputs:
 runs:
   using: composite
   steps:
+    # WebKitGTK and tray headers to build; Xvfb and a session bus to smoke-test
+    # the WebView headlessly; libcap/polkit tools the TUN setup calls.
+    - name: Install Linux build and smoke-test packages
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q --no-install-recommends \
+          libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+          libssl-dev patchelf file xdg-utils xvfb xauth dbus-x11 libcap2-bin
     - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
       with:

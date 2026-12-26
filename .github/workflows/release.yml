@@ -128,7 +128,7 @@ jobs:
           TAG: ${{ steps.metadata.outputs.tag }}
         run: gh release upload "$TAG" zeytun-core-source.tar.gz --repo "$GITHUB_REPOSITORY" --clobber
 
-  # Runs after macOS so both jobs add to one draft: tauri-action finds the draft
+  # Runs after macOS so the jobs add to one draft: tauri-action finds the draft
   # by tag and merges this platform into the latest.json already attached to it.
   # A dry run neither signs nor touches the draft, so it does not wait on a
   # macOS runner: hosted macOS capacity must not block testing Windows.
@@ -193,6 +193,69 @@ jobs:
           path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
           retention-days: 7
+
+  # Runs after Windows so the three jobs add to one draft in turn. A dry run
+  # does not wait for the others: it neither signs nor touches the draft.
+  release-linux:
+    name: Build Linux release
+    needs: [validate, release, release-windows]
+    if: >-
+      always() && needs.validate.result == 'success' &&
+      ((needs.release.result == 'success' && needs.release-windows.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && inputs.dry_run))
+    # The oldest supported glibc: binaries built here also run on newer systems.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+      RUST_TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-desktop
+        with:
+          rust-target: x86_64-unknown-linux-gnu
+          core-target: linux-x86_64
+          cache-group: release-v2
+      - name: Build packages without updater signing
+        if: env.DRY_RUN == 'true'
+        run: tauri build --ci --target "$RUST_TARGET" --bundles appimage,deb --config src-tauri/tauri.release.json --config '{"bundle":{"createUpdaterArtifacts":false}}' -- --locked
+      - name: Add signed packages to the draft
+        if: env.DRY_RUN != 'true'
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: .
+          tauriScript: tauri
+          tagName: ${{ needs.release.outputs.tag }}
+          releaseName: Zeytun v__VERSION__
+          releaseBody: ${{ needs.release.outputs.notes }}
+          releaseDraft: true
+          prerelease: ${{ needs.release.outputs.prerelease }}
+          includeUpdaterJson: true
+          args: --ci --target x86_64-unknown-linux-gnu --bundles appimage,deb --config src-tauri/tauri.release.json -- --locked
+      - name: Unpack the AppImage and check its bundled core
+        run: |
+          set -euo pipefail
+          appimage="$(ls src-tauri/target/$RUST_TARGET/release/bundle/appimage/*.AppImage)"
+          python scripts/ci-smoke.py --platform linux --verify-installer "$appimage"
+          dpkg-deb --info src-tauri/target/$RUST_TARGET/release/bundle/deb/*.deb | grep -E 'Depends:.*libcap2-bin'
+      - name: Save dry-run packages for inspection
+        if: env.DRY_RUN == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux-x86_64
+          path: |
+            src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage
+            src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify the updater manifest for every platform
         if: env.DRY_RUN != 'true'
         env:
@@ -202,7 +265,7 @@ jobs:
           set -euo pipefail
           check="$RUNNER_TEMP/release-check"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$check" \
-            --pattern latest.json --pattern '*.app.tar.gz' --pattern '*-setup.exe'
+            --pattern latest.json --pattern '*.app.tar.gz' --pattern '*-setup.exe' --pattern '*.AppImage'
           python scripts/verify-release.py --manifest "$check/latest.json" --artifacts "$check" \
             --tag "$TAG" --rust-target "$RUST_TARGET" \
-            --platform darwin-aarch64 --platform windows-x86_64
+            --platform darwin-aarch64 --platform windows-x86_64 --platform linux-x86_64

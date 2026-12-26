@@ -112,6 +112,117 @@ fn linux_has_net_admin_cap(binary: &std::path::Path) -> bool {
         .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains("cap_net_admin"))
 }
 
+/// TUN on Linux. File capabilities only work on a file no other user program
+/// can change, so TUN never runs the app-data copy: the first TUN start asks
+/// polkit once to copy the *bundled* core (read-only in an AppImage, root-owned
+/// in a .deb) and its Cronet library into a root-owned versioned directory,
+/// then grants only that copy the network capabilities. A user-writable
+/// `libcronet.so` beside a capable binary would hand those capabilities to
+/// any program the user runs.
+#[cfg(target_os = "linux")]
+pub(crate) mod linux_tun {
+    use std::os::unix::fs::MetadataExt;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    const BASE: &str = if cfg!(debug_assertions) {
+        "/opt/zeytun-dev"
+    } else {
+        "/opt/zeytun"
+    };
+
+    /// Root-owned directory for this app version's capable core.
+    pub fn root() -> PathBuf {
+        Path::new(BASE).join(format!("core-{}", env!("CARGO_PKG_VERSION")))
+    }
+
+    pub fn binary() -> PathBuf {
+        root().join("zeytun-core")
+    }
+
+    fn root_only(path: &Path) -> bool {
+        std::fs::symlink_metadata(path)
+            .is_ok_and(|meta| meta.uid() == 0 && meta.mode() & 0o022 == 0 && !meta.is_symlink())
+    }
+
+    /// Ready when every path from `/opt` down is root-owned and not writable
+    /// by others, the core carries the capabilities, and core and library
+    /// match the bundle byte for byte.
+    pub fn is_current() -> bool {
+        let Some(source) = crate::adapters::privileged_core::bundled_core_source() else {
+            return false;
+        };
+        let (root, core, lib) = (root(), binary(), root().join("libcronet.so"));
+        let parents_ok = [Path::new(BASE), root.as_path(), core.as_path()]
+            .into_iter()
+            .all(root_only);
+        let same = |installed: &Path, bundled: &Path| {
+            crate::adapters::privileged_core::sha256_file(bundled)
+                .and_then(|hash| crate::adapters::privileged_core::verify_sha256(installed, &hash))
+                .is_ok()
+        };
+        let bundled_lib = source.with_file_name("libcronet.so");
+        let lib_ok = !bundled_lib.is_file() || (root_only(&lib) && same(&lib, &bundled_lib));
+        parents_ok && lib_ok && same(&core, source) && super::linux_has_net_admin_cap(&core)
+    }
+
+    /// Installed by root from the bundle, never from app data. `install`
+    /// writes beside the target and renames, so a running core keeps its file.
+    const SCRIPT: &str = r#"set -eu
+dir=$1; core=$2; lib=$3; caps=$4
+install -d -o root -g root -m 755 "${dir%/*}" "$dir"
+install -o root -g root -m 755 "$core" "$dir/zeytun-core.new"
+setcap "$caps" "$dir/zeytun-core.new"
+mv -f "$dir/zeytun-core.new" "$dir/zeytun-core"
+if [ -f "$lib" ]; then
+  install -o root -g root -m 644 "$lib" "$dir/libcronet.so.new"
+  mv -f "$dir/libcronet.so.new" "$dir/libcronet.so"
+fi
+for old in "${dir%/*}"/core-*; do
+  [ "$old" = "$dir" ] || rm -rf -- "$old"
+done"#;
+
+    /// Returns the capable core, asking polkit to install it when needed.
+    pub fn ensure() -> Result<PathBuf, String> {
+        if is_current() {
+            return Ok(binary());
+        }
+        let source = crate::adapters::privileged_core::bundled_core_source()
+            .ok_or("TUN needs the core that ships with Zeytun, and it was not found.")?;
+        let output = Command::new("pkexec")
+            .args(["/bin/sh", "-c", SCRIPT, "zeytun-tun-setup"])
+            .arg(root())
+            .arg(source)
+            .arg(source.with_file_name("libcronet.so"))
+            .arg(super::LINUX_CORE_CAPS)
+            .output()
+            .map_err(|e| format!("TUN needs pkexec (polkit) to ask for permission: {e}"))?;
+        // pkexec: 126 = the user dismissed the prompt, 127 = not authorized or no agent.
+        match output.status.code() {
+            Some(0) => {}
+            Some(126) => return Err("Permission for TUN was cancelled.".into()),
+            Some(127) => {
+                return Err(
+                    "TUN permission was refused, or no polkit agent is running to ask for it."
+                        .into(),
+                )
+            }
+            _ => {
+                return Err(format!(
+                    "TUN setup failed: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ))
+            }
+        }
+        if !is_current() {
+            return Err(
+                "TUN setup finished, but the installed core does not match Zeytun's.".into(),
+            );
+        }
+        Ok(binary())
+    }
+}
+
 /// How long to keep retrying a start that fails only because a previous root
 /// core's sockets still hold our ports: 2*MSL on macOS (30s) plus margin.
 /// Only reachable when the helper was removed while it ran the core; with the
@@ -220,7 +331,16 @@ impl ZeytunCoreProcessManager {
             }
             result
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        {
+            let binary = if config_uses_tun(config_path) {
+                linux_tun::ensure()?
+            } else {
+                self.binary_path.clone()
+            };
+            self.start_internal(&binary, config_path)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let binary = self.binary_path.clone();
             self.start_internal(&binary, config_path)
@@ -271,27 +391,9 @@ impl ZeytunCoreProcessManager {
         }
         #[cfg(target_os = "linux")]
         {
-            if !config_uses_tun(config_path) || linux_has_net_admin_cap(&self.binary_path) {
-                return Ok(());
-            }
-
-            // File capabilities instead of setuid-root: the core gets only the
-            // network privileges TUN needs, not a full root shell. pkexec shows
-            // the desktop's polkit password prompt.
-            let output = Command::new("pkexec")
-                .args(["setcap", LINUX_CORE_CAPS])
-                .arg(&self.binary_path)
-                .output()
-                .map_err(|e| format!("Failed to execute pkexec: {e}"))?;
-
-            if output.status.success() {
-                Ok(())
-            } else {
-                Err(format!(
-                    "TUN mode needs network capabilities. Grant them when prompted, or run: sudo setcap {LINUX_CORE_CAPS} {}",
-                    self.binary_path.display()
-                ))
-            }
+            // TUN runs a separate root-owned copy; see `linux_tun`.
+            let _ = config_path;
+            Ok(())
         }
         #[cfg(target_os = "windows")]
         {
@@ -395,6 +497,11 @@ impl ZeytunCoreProcessManager {
     fn kill_orphaned_processes(&self) {
         let self_pid = std::process::id();
         let expected_canonical = std::fs::canonicalize(&self.binary_path).ok();
+        // A TUN session on Linux runs the root-owned copy instead.
+        #[cfg(target_os = "linux")]
+        let privileged_canonical = std::fs::canonicalize(linux_tun::binary()).ok();
+        #[cfg(not(target_os = "linux"))]
+        let privileged_canonical: Option<std::path::PathBuf> = None;
         let expected_name = self
             .binary_path
             .file_name()
@@ -416,7 +523,7 @@ impl ZeytunCoreProcessManager {
                 &expected_canonical,
                 process.exe().and_then(|p| std::fs::canonicalize(p).ok()),
             ) {
-                proc_exe == *expected
+                proc_exe == *expected || privileged_canonical.as_ref() == Some(&proc_exe)
             } else {
                 let name_matches = process
                     .name()
@@ -782,7 +889,8 @@ pub fn tun_needs_permission(binary: &std::path::Path) -> bool {
     }
     #[cfg(target_os = "linux")]
     {
-        !linux_has_net_admin_cap(binary)
+        let _ = binary;
+        !linux_tun::is_current()
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {

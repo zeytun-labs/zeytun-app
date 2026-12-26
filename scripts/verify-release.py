@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-PLATFORMS = ('darwin-aarch64', 'windows-x86_64')
+PLATFORMS = ('darwin-aarch64', 'windows-x86_64', 'linux-x86_64')
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
