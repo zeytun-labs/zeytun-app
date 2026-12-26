@@ -85,9 +85,16 @@ class LabTests(unittest.TestCase):
             self.assertFalse((Path(directory) / 'installed').exists())
 
 class ReleaseTests(unittest.TestCase):
+    def release_args(self, directory, platforms, *extra):
+        manifest = Path(directory) / 'latest.json'
+        manifest.write_text(json.dumps({'platforms': {p: {} for p in platforms}}))
+        version = json.loads((ROOT / 'src-tauri/tauri.conf.json').read_text())['version']
+        return ['verify-release.py', '--manifest', str(manifest), '--artifacts', directory,
+                '--tag', 'v' + version, *extra]
+
     def test_wrapper_propagates_cryptographic_verifier_failure(self):
-        with patch.object(sys, 'argv', ['verify-release.py', '--manifest', '/tmp/manifest.json', '--artifacts', '/tmp', '--tag',
-                                     'v' + json.loads((ROOT / 'src-tauri/tauri.conf.json').read_text())['version']]), \
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(sys, 'argv', self.release_args(directory, ['darwin-aarch64'])), \
              patch.object(release.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'cargo')) as run:
             with self.assertRaises(subprocess.CalledProcessError): release.main()
             argv = run.call_args.args[0]
@@ -95,7 +102,29 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn('--locked', argv)
             self.assertIn('--release', argv)
             self.assertEqual(argv[argv.index('--target') + 1], 'aarch64-apple-darwin')
+            self.assertEqual(argv[-1], 'darwin-aarch64')
             self.assertTrue(run.call_args.kwargs['check'])
+
+    def test_every_requested_platform_is_verified_on_the_runner_target(self):
+        platforms = ['darwin-aarch64', 'windows-x86_64']
+        args = [a for p in platforms for a in ('--platform', p)]
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(sys, 'argv', self.release_args(directory, platforms, '--rust-target',
+                                                         'x86_64-pc-windows-msvc', *args)), \
+             patch.object(release.subprocess, 'run') as run:
+            release.main()
+            calls = [c.args[0] for c in run.call_args_list]
+            self.assertEqual([c[-1] for c in calls], platforms)
+            for argv in calls:
+                self.assertEqual(argv[argv.index('--target') + 1], 'x86_64-pc-windows-msvc')
+
+    def test_platform_missing_from_manifest_fails_before_any_build(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(sys, 'argv', self.release_args(directory, ['darwin-aarch64'], '--platform',
+                                                         'darwin-aarch64', '--platform', 'windows-x86_64')), \
+             patch.object(release.subprocess, 'run') as run:
+            with self.assertRaises(ValueError): release.main()
+            run.assert_not_called()
 
     def test_tag_mismatch_fails_before_any_build_or_verification(self):
         with patch.object(sys, 'argv', ['verify-release.py', '--manifest', '/tmp/manifest.json', '--artifacts', '/tmp', '--tag', 'v999.0.0']), \

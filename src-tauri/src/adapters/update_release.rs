@@ -162,7 +162,15 @@ pub async fn check_release_update(
             "Release manifest version does not match tag".into(),
         ));
     }
-    update_security::validate_asset_url(&update.download_url, &version, lab.as_ref())
+    let expected = BundleRequirements {
+        version,
+        identifier: webview.config().identifier.clone(),
+        arch: std::env::consts::ARCH.into(),
+        kind: update_security::BundleKind::host().ok_or_else(|| {
+            CommandError::InvalidInput("In-app updates are not available on this system".into())
+        })?,
+    };
+    update_security::validate_asset_url(&update.download_url, &expected, lab.as_ref())
         .map_err(CommandError::Network)?;
     update.timeout = Some(Duration::from_secs(120));
     let mut metadata = json!({
@@ -172,11 +180,7 @@ pub async fn check_release_update(
         "body": update.body,
     });
     let checked = CheckedRelease {
-        expected: BundleRequirements {
-            version,
-            identifier: webview.config().identifier.clone(),
-            arch: std::env::consts::ARCH.into(),
-        },
+        expected,
         pubkey: config["plugins"]["updater"]["pubkey"]
             .as_str()
             .ok_or_else(|| CommandError::Internal("Missing updater public key".into()))?
