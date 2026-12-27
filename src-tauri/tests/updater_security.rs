@@ -17,6 +17,7 @@ fn expected() -> BundleRequirements {
         version: Version::parse("3.0.0").unwrap(),
         identifier: PRODUCTION_ID.into(),
         arch: "aarch64".into(),
+        kind: BundleKind::MacApp,
     }
 }
 fn config() -> Value {
@@ -200,7 +201,7 @@ fn production_rejects_insecure_or_lab_configuration() {
 
 #[test]
 fn asset_url_is_bound_to_selected_tag_and_exact_lab_origin() {
-    let version = Version::parse("3.0.0").unwrap();
+    let version = expected();
     for url in [
         "http://github.com/zeytun-labs/zeytun-app/releases/download/v3.0.0/a.app.tar.gz",
         "https://github.com/zeytun-labs/zeytun-app/releases/download/v1.0.0/a.app.tar.gz",

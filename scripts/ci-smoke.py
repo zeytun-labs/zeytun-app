@@ -87,9 +87,19 @@ def main() -> None:
     parser.add_argument("--package", choices=("true", "false"))
     parser.add_argument("--profile", choices=("debug", "release"), default="debug")
     parser.add_argument("--verify-resources", type=Path)
+    parser.add_argument("--verify-installer", type=Path,
+                        help="Install a release installer quietly and check its bundled core")
     args = parser.parse_args()
     if args.verify_resources:
         check_core(args.verify_resources, args.platform)
+        return
+    if args.verify_installer:
+        # Release builds have no smoke handshake, so check what the installer lays down.
+        with tempfile.TemporaryDirectory(prefix="zeytun-release-") as directory:
+            with installed_bundle(args.verify_installer, args.platform, Path(directory)) as (executable, resources):
+                if not executable.is_file():
+                    raise ValueError(f"Installer did not lay down {executable.name}")
+                check_core(resources, args.platform)
         return
     if not args.target or args.package is None:
         parser.error("--target and --package are required for an application smoke test")
