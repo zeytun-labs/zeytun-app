@@ -16,7 +16,7 @@ Free and open source.
 
 <br/>
 
-<img src="docs/assets/demo.gif" alt="Zeytun app demo" width="760">
+<img src="docs/assets/demo.gif" alt="Turning Zeytun on, answering a new connection from Discord, and seeing the new rule and monthly usage" width="760">
 
 </div>
 
@@ -32,33 +32,37 @@ Build rules around the apps and destinations that matter to you, use temporary r
 
 ### 🔎 Understand what is connecting
 
-Inspect active and recent connections, filter by app or destination, and review the available process, route, and traffic details. Turn a connection into a destination or process rule without starting from an empty form.
+**Activity** lists the apps using your network right now, with their speed, their traffic, and the websites they talk to. Open **Connections** for each connection's destination and route, and make a rule from any app or connection without starting from an empty form.
 
-The inspector shows traffic handled by Zeytun. Capture depends on your network mode, and app/process information is not available for every connection.
+Activity shows traffic handled by Zeytun. What it captures depends on how you turn Zeytun on, and app information is not available for every connection.
 
 ### 🎯 Give each app the right route
 
-Create rules for application bundles, executable paths, domains, and IP ranges. Send matching traffic directly, through a proxy route, or to rejection. Use temporary rules when a change should expire instead of becoming permanent.
+Create **Rules** for apps, websites, and IP ranges, and send matching traffic through a server, direct, or nowhere at all. Zeytun reads the list from the top and uses the first match. Use a temporary rule when a change should expire instead of becoming permanent.
 
-Routing-rule edits can be applied while the core is running. Existing connections are closed so subsequent connections use the new rules; this is not an interruption-free switch.
+Rules can change while Zeytun is on. Existing connections are closed so the next ones use the new rules; this is not an interruption-free switch.
 
 ### ✋ Decide when no rule matches
 
-Enable **Connection Ask** in Rule-based Proxy mode to pause unmatched TCP connections while you choose direct access, a proxy route, or rejection. You can remember a routing choice as a process rule.
+Turn on **Ask about new connections** and Zeytun holds a new TCP connection that no rule covers while you choose: through a server, direct, or block. Your answer becomes a rule for that app or website, for an hour, a day, until restart, or always.
 
-Prompts have a timeout. If you do not respond, the configured final route applies; Connection Ask is not a default-deny firewall.
+Questions have a time limit. If you do not answer, the connection goes the usual way; this is not a default-deny firewall.
+
+### 📊 See where your data goes
+
+**Usage** shows each month by day, app, website, and server group, and how much went through a server or direct. **Reports** sums up what happened overnight and looks back at your month.
 
 ### Keep the rest of your setup together
 
-- **Proxy selection and groups** — choose a route manually, select by latency, or distribute traffic with balancing strategies.
-- **DNS controls** — configure DNS servers, destination rules, and local host mappings alongside your routing rules.
-- **Network modes** — use the local proxy, set it as the system proxy, or enable TUN. What Zeytun sees depends on the mode and on how applications send traffic.
+- **Servers and groups** — add servers or a subscription, then pick one yourself, use the fastest, fall back when one stops, or share traffic between several.
+- **DNS** — set DNS servers, rules for particular websites, and local hosts alongside your routing rules.
+- **Three ways to turn on** — **System Proxy** for browsers and most apps, **TUN** for all apps, or **Proxy only** for apps you set up yourself.
 
 ## Get started
 
 ### Platforms
 
-Zeytun is a cross-platform desktop app: one Tauri interface on top of a sing-box–based network core. Published builds are rolling out one platform at a time.
+Zeytun is a cross-platform desktop app: one Tauri interface on top of a sing-box–based network core.
 
 | Platform | Status |
 |---|---|
@@ -79,7 +83,7 @@ Zeytun is a cross-platform desktop app: one Tauri interface on top of a sing-box
    brew install --cask zeytun
    ```
    Zeytun updates itself either way. `brew uninstall --zap --cask zeytun` also removes the TUN core in `/Library/Application Support/Zeytun`.
-2. Open Zeytun. These alpha builds are not Apple-notarized, so macOS may block the first launch. If you trust the source, approve the app in **System Settings → Privacy & Security → Open Anyway**, or clear quarantine in Terminal:
+2. Open Zeytun. These beta builds are not Apple-notarized, so macOS may block the first launch. If you trust the source, approve the app in **System Settings → Privacy & Security → Open Anyway**, or clear quarantine in Terminal:
    ```bash
    xattr -cr /Applications/Zeytun.app
    ```
@@ -109,10 +113,10 @@ Builds are for x86_64 with glibc (Ubuntu 22.04, Debian 12, Fedora 39 or newer, a
 
 3. Paste the link your provider gave you on **Home**, or add servers later in **Servers**. To move from another computer, import a `.zeytun.json` file from the profile menu.
 4. On **Home**, choose **By rules** to follow your rules, or **All traffic** to send everything through the server. **Direct** sends nothing through it, and a profile always opens in **Direct** when you switch to it.
-5. Under **Which apps to cover**, choose **System Proxy** for browsers and most apps, or **TUN** for all apps. TUN needs administrator permission. Then press the power button.
+5. Below the power button, choose **System Proxy** for browsers and most apps, **TUN** for all apps, or **Proxy only** for apps you set up yourself. TUN needs administrator permission. Then press the power button.
 6. Open **Activity** to see what your apps connect to and make rules from it.
 
-Some changes need a restart of the connection; Zeytun shows a **Restart** button when they do. To be asked about new connections, turn that on under **Settings → Network** and use **By rules**.
+Some changes need a restart of the connection; Zeytun shows a **Restart** button when they do. To be asked about new connections, turn on **Ask about new connections** under **Settings → Network** and use **By rules**.
 
 ### Core and country data
 
