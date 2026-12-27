@@ -1,8 +1,9 @@
 // Lets others stir the snow: the pet's jets blow it aside as it comes down,
-// landing throws up a puff, and falling flakes add to it ("add": strength is
-// how much, in px²). Positions are window (client) x.
+// landing throws up a puff, and something can add to it ("add": strength is
+// how much, in px²). Falling flakes "dust" it: they add only up to a little
+// above its usual depth. Positions are window (client) x.
 
-type Stir = { kind: "blow" | "puff" | "add"; clientX: number; strength: number };
+type Stir = { kind: "blow" | "puff" | "add" | "dust"; clientX: number; strength: number };
 const listeners = new Set<(stir: Stir) => void>();
 
 export function onStir(listener: (stir: Stir) => void): () => void {

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { allGrids, isPetChoice, petSprite, toSprite } from "./sprites";
 import { keepInside, normalizeAngle, stepBalance, stepToward, velocityFrom, type Body } from "./physics";
 import { isWinter } from "./season";
-import { COLUMN, FILL_RATE, SnowField, usualDepth } from "./snow";
+import { COLUMN, DRIFT, FILL_RATE, MAX_DEPTH, SnowField, usualDepth } from "./snow";
 import { SLAM_SPEED, radiusOf, settleOnSnow, stepBall, type Ball } from "./snowballs";
 
 describe("pet sprites", () => {
@@ -213,6 +213,19 @@ describe("winter", () => {
     }
     expect(snow.flakes.length).toBe(0);
     expect(Math.abs(snow.volume - volume)).toBeLessThan(6);
+  });
+
+  it("falling snow stops piling up a little above the usual depth", () => {
+    const snow = new SnowField(370, true);
+    // A whole day of flakes landing all along the box.
+    for (let n = 0; n < 50_000; n++) snow.dust((n * 7.3) % 370, 4);
+    for (let i = 0; i < snow.depths.length; i++) expect(snow.depths[i]).toBeLessThanOrEqual(snow.usual[i] + DRIFT + 1e-3);
+  });
+
+  it("no hill gets deeper than the cap", () => {
+    const snow = new SnowField(370, true);
+    for (let n = 0; n < 40; n++) snow.mound(185, 4000, 12);
+    expect(snow.peak).toBeLessThanOrEqual(MAX_DEPTH);
   });
 });
 

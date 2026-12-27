@@ -9,6 +9,7 @@
   // Everything is drawn on one canvas over the window (under dialogs), so
   // thrown snowballs can go anywhere; the snow itself is clipped to its card.
   import { onDestroy, onMount } from "svelte";
+  import { onNavigate } from "$app/navigation";
   import { prefersReducedMotion } from "svelte/motion";
   import { petTarget, onStir } from "./snow-bus";
   import { trimSamples, velocityFrom, type Sample } from "./physics";
@@ -44,14 +45,31 @@
   let canvas: HTMLCanvasElement;
   let ctx: CanvasRenderingContext2D | null = null;
   const reduced = $derived(prefersReducedMotion.current);
+  /** The area you can grab the snow in reaches a little above its top. */
+  let reach = $state(36);
 
   // ── Geometry, measured every frame (the box moves, the card scrolls) ──
   let geo = { left: 0, top: 0, width: 0, clip: new DOMRect() };
-  function measure() {
+  /**
+   * The canvas sits on the body, outside the page, so the page's own fade and
+   * slide don't reach it. Copy the page's opacity onto it, and keep the loop
+   * running while the page animates, so the snow leaves and arrives with it.
+   */
+  let fading = 0;
+  const page = () => anchor.closest("main");
+  const pageMoving = () => page()?.getAnimations().some((a) => a.playState === "running") ?? false;
+  function measure(follow = true) {
     const box = anchor.getBoundingClientRect();
     const card = anchor.closest("section")?.getBoundingClientRect() ?? new DOMRect(0, 0, innerWidth, innerHeight);
     const changed = box.left !== geo.left || box.top !== geo.top || box.width !== geo.width;
     geo = { left: box.left, top: box.top, width: box.width, clip: card };
+    if (!follow) return changed;
+    const host = page();
+    const alpha = host ? Number(getComputedStyle(host).opacity) : 1;
+    if (alpha !== fading) {
+      fading = alpha;
+      canvas.style.opacity = String(alpha);
+    }
     return changed;
   }
   const field = () => fieldFor(Math.max(24, geo.width), reduced);
@@ -304,12 +322,14 @@
       .filter((b) => b.age < life(b));
     if (winter.bursts.length) moving = true;
 
+    const want = Math.max(36, Math.ceil(f.peak) + 14);
+    if (want !== reach) reach = want;
     if (seatWidth) {
       const next = f.levelUnder(geo.width - seatRight - seatWidth + 8, geo.width - seatRight - 8);
       if (Math.abs(next - level) > 0.2) level = next;
     }
     draw();
-    if (moving) raf = requestAnimationFrame(frame);
+    if (moving || pageMoving()) raf = requestAnimationFrame(frame);
   }
 
   /** Smashed into the snow: it becomes a hill there, and bits fly. */
@@ -484,15 +504,19 @@
     if (x < -20 || x > geo.width + 20) return;
     if (kind === "blow") field().blow(x, strength);
     else if (kind === "add") field().add(x, strength);
+    else if (kind === "dust") field().dust(x, strength);
     else field().puff(x, strength);
     wake();
   });
+
+  // Leaving Home: the page fades out before it goes, and the snow with it.
+  onNavigate(() => wake());
 
   let poll = 0;
   onMount(() => {
     document.body.appendChild(canvas);
     winter.anchor = anchor;
-    measure();
+    measure(false);
     resize();
     wake();
     // The box can move without anything here moving (the card scrolls, the
@@ -539,9 +563,11 @@
 </script>
 
 <div bind:this={anchor} class="pointer-events-none absolute inset-x-0 top-0 h-0">
-  <div class="hit" role="presentation" onpointerdown={downOnSnow}></div>
+  <div class="hit" style:height="{reach}px" role="presentation" onpointerdown={downOnSnow}></div>
 </div>
-<canvas bind:this={canvas} class="snow-canvas" aria-hidden="true"></canvas>
+<!-- Hidden until the first frame reads the page's opacity: when Home opens,
+     its fade-in only starts after this mounts. -->
+<canvas bind:this={canvas} class="snow-canvas" style:opacity="0" aria-hidden="true"></canvas>
 
 <style>
   .hit {
@@ -549,7 +575,6 @@
     left: -4px;
     right: -4px;
     bottom: -2px;
-    height: 36px;
     pointer-events: auto;
     touch-action: none;
     cursor: grab;
