@@ -70,7 +70,7 @@
         if (local >= 0 && local <= box.width) {
           const top = box.top + 2 - field.depthAt(local) - card.top;
           if (f.y >= top && f.y - f.speed * dt < top + 2) {
-            stirSnow("add", cx, 4);
+            stirSnow("dust", cx, 4);
             flakes[i] = spawn(true);
             continue;
           }

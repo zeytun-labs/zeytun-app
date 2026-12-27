@@ -12,6 +12,10 @@ export const FILL_RATE = 1.1;
 const REPOSE = 1.6;
 const GRAVITY = 900;
 const FLAKE_VOLUME = 0.9;
+/** Snow falling on the box piles up only this far above its usual depth. */
+export const DRIFT = 5;
+/** No hill gets deeper than this, however much is slammed into it. */
+export const MAX_DEPTH = 34;
 
 export interface Flake {
   x: number;
@@ -100,7 +104,23 @@ export class SnowField {
   add(x: number, amount: number, fromY = 0) {
     const i = this.#column(x);
     if (i < 0 || i >= this.depths.length) return this.#spill(i < 0 ? -1 : 1, amount, fromY);
-    this.depths[i] += amount / COLUMN;
+    this.depths[i] = Math.min(MAX_DEPTH, this.depths[i] + amount / COLUMN);
+  }
+
+  /**
+   * Falling snow landing: it fills the snow up to a little above its usual
+   * depth and no further, so leaving Home open all day doesn't bury the box.
+   */
+  dust(x: number, amount: number) {
+    const i = this.#column(x);
+    if (i < 0 || i >= this.depths.length) return;
+    const room = this.usual[i] + DRIFT - this.depths[i];
+    if (room > 0) this.depths[i] += Math.min(room, amount / COLUMN);
+  }
+
+  /** The deepest point, for how tall the area you can grab the snow in is. */
+  get peak(): number {
+    return this.depths.reduce((top, depth) => Math.max(top, depth), 0);
   }
 
   #spill(side: -1 | 1, amount: number, fromY: number) {
