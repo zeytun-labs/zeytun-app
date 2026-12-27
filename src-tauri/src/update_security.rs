@@ -37,6 +37,8 @@ pub enum BundleKind {
     MacApp,
     /// NSIS `*_x64-setup.exe`, run by the updater with `/UPDATE`.
     WindowsNsis,
+    /// `*_<version>_amd64.AppImage`, swapped in place of the running AppImage.
+    LinuxAppImage,
 }
 
 impl BundleKind {
@@ -46,6 +48,9 @@ impl BundleKind {
             Some(Self::MacApp)
         } else if cfg!(target_os = "windows") {
             Some(Self::WindowsNsis)
+        } else if cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some() {
+            // A .deb belongs to the package manager; only the AppImage replaces itself.
+            Some(Self::LinuxAppImage)
         } else {
             None
         }
@@ -57,6 +62,8 @@ impl BundleKind {
             (Self::MacApp, arch)
         } else if let Some(arch) = target.strip_prefix("windows-") {
             (Self::WindowsNsis, arch)
+        } else if let Some(arch) = target.strip_prefix("linux-") {
+            (Self::LinuxAppImage, arch)
         } else {
             return Err("Unsupported release target".into());
         };
@@ -66,13 +73,20 @@ impl BundleKind {
         Ok((kind, arch))
     }
 
-    fn archive_suffix(self, arch: &str) -> Result<String> {
+    fn archive_suffix(self, arch: &str, version: &Version) -> Result<String> {
         Ok(match self {
             Self::MacApp => ".app.tar.gz".into(),
             Self::WindowsNsis => match arch {
                 "x86_64" => "_x64-setup.exe".into(),
                 "aarch64" => "_arm64-setup.exe".into(),
                 _ => return Err("Unsupported Windows architecture".into()),
+            },
+            // The AppImage carries no version Zeytun can read without unpacking
+            // its squashfs, so the signed asset's name must state it.
+            Self::LinuxAppImage => match arch {
+                "x86_64" => format!("_{version}_amd64.AppImage"),
+                "aarch64" => format!("_{version}_aarch64.AppImage"),
+                _ => return Err("Unsupported Linux architecture".into()),
             },
         })
     }
@@ -115,6 +129,7 @@ pub fn verify_bundle(bytes: &[u8], expected: &BundleRequirements) -> Result<()> 
     match expected.kind {
         BundleKind::WindowsNsis => verify_windows_installer(bytes, expected),
         BundleKind::MacApp => verify_mac_archive(bytes, expected),
+        BundleKind::LinuxAppImage => verify_appimage(bytes, expected),
     }
 }
 
@@ -250,6 +265,31 @@ fn verify_windows_installer(bytes: &[u8], expected: &BundleRequirements) -> Resu
     }
     if version_string(resources, "ProductName")? != PRODUCT_NAME {
         return Err("Signed installer is not Zeytun".into());
+    }
+    Ok(())
+}
+
+/// An AppImage is an ELF runtime for its architecture with a squashfs after
+/// it, marked by the `AI\x02` type-2 magic at offset 8. The runtime's machine
+/// binds the architecture; the version is bound by the signed asset name.
+fn verify_appimage(bytes: &[u8], expected: &BundleRequirements) -> Result<()> {
+    if expected.identifier != PRODUCTION_ID {
+        return Err("Linux updates exist only for the production app".into());
+    }
+    if bytes.get(..4) != Some(b"\x7fELF") || bytes.get(8..11) != Some(b"AI\x02") {
+        return Err("Update is not a type-2 AppImage".into());
+    }
+    // 64-bit, little-endian, then e_machine at 18.
+    if bytes.get(4..6) != Some(&[2, 1]) {
+        return Err("Update is not a 64-bit little-endian AppImage".into());
+    }
+    let machine = match expected.arch.as_str() {
+        "x86_64" => 0x3e,
+        "aarch64" => 0xb7,
+        _ => return Err("Unsupported Linux architecture".into()),
+    };
+    if read_u16(bytes, 18)? != machine {
+        return Err("AppImage architecture does not match target".into());
     }
     Ok(())
 }
@@ -496,7 +536,7 @@ pub fn validate_asset_url(
         .decode_utf8()
         .map_err(|e| e.to_string())?
         .into_owned();
-    let suffix = expected.kind.archive_suffix(&expected.arch)?;
+    let suffix = expected.kind.archive_suffix(&expected.arch, version)?;
     if filename.len() <= suffix.len()
         || !filename.ends_with(&suffix)
         || filename.contains(['/', '\\'])

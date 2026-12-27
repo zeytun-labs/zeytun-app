@@ -58,6 +58,17 @@
         "installMode": "currentUser"
       }
     },
+    "category": "Utility",
+    "shortDescription": "Proxy client with rules, per-app routing and TUN",
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": false
+      },
+      "deb": {
+        "section": "net",
+        "depends": ["libcap2-bin", "pkexec | policykit-1", "curl"]
+      }
+    },
     "resources": [
       "resources/bin/**/*",
       "resources/geoip.mmdb",

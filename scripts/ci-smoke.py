@@ -29,7 +29,11 @@ def handshake(executable: Path, output: Path) -> None:
     output.unlink(missing_ok=True)
     with output.with_suffix(".log").open("w", encoding="utf-8") as log:
         try:
-            subprocess.run([str(executable), "--ci-smoke-test"], env=env, stdout=log,
+            command = [str(executable), "--ci-smoke-test"]
+            # Headless Linux runners have no display for the WebView: give it a virtual one.
+            if os.name == "posix" and os.uname().sysname == "Linux" and not os.environ.get("DISPLAY"):
+                command = ["xvfb-run", "-a", "dbus-run-session", "--", *command]
+            subprocess.run(command, env=env, stdout=log,
                            stderr=subprocess.STDOUT, check=True, timeout=60)
         except (subprocess.SubprocessError, OSError):
             print(output.with_suffix(".log").read_text(encoding="utf-8", errors="replace"))
@@ -48,8 +52,9 @@ def check_core(directory: Path, platform: str) -> None:
                             check=True, timeout=20)
     if not result.stdout.strip():
         raise ValueError("Bundled core did not report its version")
-    if platform == "windows" and not (executable.parent / "libcronet.dll").is_file():
-        raise ValueError("Bundled core is missing libcronet.dll")
+    library = {"windows": "libcronet.dll", "linux": "libcronet.so"}.get(platform)
+    if library and not (executable.parent / library).is_file():
+        raise ValueError(f"Bundled core is missing {library}")
     one(directory.rglob("geoip.mmdb"))
     print(result.stdout.strip())
 
@@ -69,6 +74,18 @@ def installed_bundle(bundle: Path, platform: str, temporary: Path):
             yield installed / "Contents/MacOS/Zeytun", installed / "Contents/Resources"
         finally:
             subprocess.run(["hdiutil", "detach", str(mount)], check=True, timeout=30)
+    elif platform == "linux":
+        # Unpack the AppImage instead of mounting it: runners have no FUSE.
+        # Its AppRun sets the library paths the app needs, so launch through it.
+        installed = temporary / "appimage"
+        installed.mkdir()
+        copy = installed / bundle.name
+        shutil.copy2(bundle, copy)
+        copy.chmod(0o755)
+        subprocess.run([str(copy), "--appimage-extract"], cwd=installed, check=True, timeout=120,
+                       stdout=subprocess.DEVNULL)
+        root = installed / "squashfs-root"
+        yield root / "AppRun", root / "usr/lib"
     else:
         installed = temporary / "installed"
         subprocess.run([str(bundle), "/S", f"/D={installed}"], check=True, timeout=120)
@@ -83,7 +100,7 @@ def installed_bundle(bundle: Path, platform: str, temporary: Path):
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target")
-    parser.add_argument("--platform", choices=("macos", "windows"), required=True)
+    parser.add_argument("--platform", choices=("macos", "windows", "linux"), required=True)
     parser.add_argument("--package", choices=("true", "false"))
     parser.add_argument("--profile", choices=("debug", "release"), default="debug")
     parser.add_argument("--verify-resources", type=Path)
@@ -107,7 +124,8 @@ def main() -> None:
     results = ROOT / ".cache/smoke-results"
     results.mkdir(parents=True, exist_ok=True)
     if args.package == "true":
-        pattern = "dmg/*.dmg" if args.platform == "macos" else "nsis/*-setup.exe"
+        pattern = {"macos": "dmg/*.dmg", "windows": "nsis/*-setup.exe",
+                   "linux": "appimage/*.AppImage"}[args.platform]
         bundle = one((artifacts / "bundle").glob(pattern))
         with tempfile.TemporaryDirectory(prefix="zeytun-ci-") as directory:
             with installed_bundle(bundle, args.platform, Path(directory)) as (executable, resources):

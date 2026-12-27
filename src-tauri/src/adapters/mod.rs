@@ -7,6 +7,10 @@ pub mod geoip_update;
 pub mod helper_client;
 pub mod idle;
 pub mod ip_info;
+#[cfg(target_os = "linux")]
+pub mod linux_apps;
+#[cfg(target_os = "linux")]
+pub mod linux_net;
 pub mod net_probe;
 pub mod privileged_core;
 pub mod process_icon;

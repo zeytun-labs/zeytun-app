@@ -285,10 +285,26 @@ fn local_final_survives_export_import_without_recreating_google() {
     );
 }
 
+/// The core bundled for this host, e.g. `resources/bin/linux-x86_64/zeytun-core`.
+fn host_core() -> std::path::PathBuf {
+    let name = if cfg!(windows) {
+        "zeytun-core.exe"
+    } else {
+        "zeytun-core"
+    };
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("resources/bin")
+        .join(format!(
+            "{}-{}",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ))
+        .join(name)
+}
+
 #[test]
 fn bundled_core_accepts_follow_mode_dns_with_all_modes_fakeip_and_hostname_proxies() {
-    let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("resources/bin/macos-aarch64/zeytun-core");
+    let core = host_core();
     if !core.exists() {
         return;
     }
@@ -450,8 +466,7 @@ fn legacy_profile_import_materializes_default_but_current_final_is_authoritative
 #[test]
 #[ignore = "requires localhost sockets, python3, and openssl"]
 fn dns_runtime_follows_live_mode_selection_and_fails_closed() {
-    let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("resources/bin/macos-aarch64/zeytun-core");
+    let core = host_core();
     assert!(core.exists());
     let dir = std::env::temp_dir().join(format!("dns-auto-runtime-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();

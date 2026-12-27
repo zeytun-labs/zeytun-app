@@ -22,6 +22,7 @@ REPOSITORY = "zeytun-labs/zeytun-core"
 TARGET_FILES = {
     "macos-aarch64": {"zeytun-core", "LICENSE", "NOTICE.md", "build-info.json"},
     "windows-x86_64": {"zeytun-core.exe", "libcronet.dll", "LICENSE", "NOTICE.md", "build-info.json"},
+    "linux-x86_64": {"zeytun-core", "libcronet.so", "LICENSE", "NOTICE.md", "build-info.json"},
 }
 MAX_ARCHIVE = 256 * 1024 * 1024
 MAX_UNPACKED = 512 * 1024 * 1024
@@ -127,6 +128,8 @@ def host_target() -> str:
         return "macos-aarch64"
     if system == "Windows" and machine in ("amd64", "x86_64"):
         return "windows-x86_64"
+    if system == "Linux" and machine in ("amd64", "x86_64"):
+        return "linux-x86_64"
     raise ValueError("No published core for this host; specify a supported --target")
 
 

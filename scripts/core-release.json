@@ -1,20 +1,24 @@
 {
   "schema": 1,
   "repository": "zeytun-labs/zeytun-core",
-  "tag": "zeytun-core-v0.1.0-alpha.3",
-  "commit": "0a3fbf61a4e3f18fcfa5e501ce3235e559a1c52b",
+  "tag": "zeytun-core-v0.1.0-alpha.4",
+  "commit": "089bd82031c0b1552c20e95d4e378970f4bb4c2d",
   "assets": {
     "macos-aarch64": {
       "name": "zeytun-core-macos-aarch64.zip",
-      "sha256": "3320494e689d99eea123d3730f048590152c59032b179e33873c3d3a07b1d84e"
+      "sha256": "f0ae78642b6161d226d63c254d1a64e97eded49f8309e87d9a9b434db0002a1b"
     },
     "windows-x86_64": {
       "name": "zeytun-core-windows-x86_64.zip",
-      "sha256": "4f2513b26b21a1cafd93d611dc4b208587bbb2326057f20c8b6a5d3925d1ae10"
+      "sha256": "2eb475edba04b02467ff59f5f081cfab62c7bf196bd78e42d42294ea9f59f3ba"
+    },
+    "linux-x86_64": {
+      "name": "zeytun-core-linux-x86_64.zip",
+      "sha256": "833b7d0d999778ebba112621b0fe6efcf39a64c30aaa8aed6d5d6888adcc9730"
     }
   },
   "source": {
     "name": "zeytun-core-source.tar.gz",
-    "sha256": "efcdc2335bc86aa337c093c8863ca33c7032acdef743db71ccfd98032d9bac42"
+    "sha256": "80a4e726386d7b31385614da7ff2315e5670cafc9566b6e09c281b8c12e2a0a8"
   }
 }

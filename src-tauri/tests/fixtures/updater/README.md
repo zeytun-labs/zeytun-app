@@ -1,3 +1,5 @@
 These are harmless signed updater test fixtures, containing only bundle metadata and a 32-byte Mach-O header (no runnable program). The public key is disposable and is never trusted by production. The private fixture key was discarded. release/lab are version 3.0.0; older is 1.0.0. Signatures cover the exact archive bytes.
 
 The `*-setup.exe` files are 1 KB fake Windows installers: a PE header and a `.rsrc` section holding only version strings (no code). They are signed with a separate disposable key, `windows-fixture.pub`, whose private key was also discarded. `Zeytun_3.0.0` is the release, `Zeytun_1.0.0` the older one, `Other_3.0.0` another product name, and `conflicting-setup.exe` (unsigned) has two different ProductVersion values.
+
+The `*.AppImage` files are 1 KB fake AppImages: an ELF header with the type-2 `AI\x02` magic and no runtime or squashfs. `Zeytun_3.0.0_amd64` and `Zeytun_3.0.0_aarch64` (different machine) are signed with another disposable key, `linux-fixture.pub`, whose private key was discarded; `not-appimage_3.0.0_amd64.AppImage` (unsigned) lacks the magic.

@@ -10,7 +10,7 @@ Understand your connections. Decide how they're routed.
 
 Free and open source.
 
-[![Status: Beta](https://img.shields.io/badge/status-beta-6B8F71)](https://github.com/zeytun-labs/zeytun-app/releases) [![macOS: available](https://img.shields.io/badge/macOS-available-black?logo=apple)](#platforms) [![Windows: available](https://img.shields.io/badge/Windows-available-0078D4?logo=windows)](#platforms) [![Linux: planned](https://img.shields.io/badge/Linux-planned-lightgrey?logo=linux&logoColor=white)](#platforms) [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-green)](LICENSE)
+[![Status: Beta](https://img.shields.io/badge/status-beta-6B8F71)](https://github.com/zeytun-labs/zeytun-app/releases) [![macOS: available](https://img.shields.io/badge/macOS-available-black?logo=apple)](#platforms) [![Windows: available](https://img.shields.io/badge/Windows-available-0078D4?logo=windows)](#platforms) [![Linux: available](https://img.shields.io/badge/Linux-available-FCC624?logo=linux&logoColor=black)](#platforms) [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-green)](LICENSE)
 
 [Features](#features) · [Get started](#get-started) · [Support development](#support)
 
@@ -64,7 +64,7 @@ Zeytun is a cross-platform desktop app: one Tauri interface on top of a sing-box
 |---|---|
 | macOS · Apple Silicon (`arm64`) | **Available** — download from [Releases](https://github.com/zeytun-labs/zeytun-app/releases) or [Homebrew](#from-installation-to-your-first-route-macos) |
 | Windows · x64 | **Available** — download the `-setup.exe` from [Releases](https://github.com/zeytun-labs/zeytun-app/releases) ([steps](#installing-on-windows)) |
-| Linux | Planned |
+| Linux · x64 | **Available** — `.AppImage` or `.deb` from [Releases](https://github.com/zeytun-labs/zeytun-app/releases) ([steps](#installing-on-linux)) |
 | macOS · Intel | Not yet built |
 
 > [!NOTE]
@@ -90,6 +90,20 @@ Zeytun is a cross-platform desktop app: one Tauri interface on top of a sing-box
 3. Continue from step 3 below. TUN needs administrator permission on Windows: Zeytun offers to open itself again as administrator when you choose it.
 
 Zeytun updates itself on Windows too. To remove it, use **Settings → Apps → Installed apps → Zeytun → Uninstall**.
+
+### Installing on Linux
+
+Builds are for x86_64 with glibc (Ubuntu 22.04, Debian 12, Fedora 39 or newer, and similar).
+
+- **AppImage** (any distribution, updates itself): download `Zeytun_<version>_amd64.AppImage`, then
+  ```bash
+  chmod +x Zeytun_*_amd64.AppImage
+  ./Zeytun_*_amd64.AppImage
+  ```
+  If it does not start, install FUSE 2 (`sudo apt install libfuse2t64` on Ubuntu 24.04, `libfuse2` on older releases).
+- **Debian/Ubuntu package**: `sudo apt install ./Zeytun_<version>_amd64.deb`. Install a newer `.deb` the same way to update; the in-app updater is only for the AppImage.
+
+**System Proxy** changes the desktop's own proxy setting, on GNOME-based desktops (GNOME, Cinnamon, MATE, Budgie) and on KDE Plasma. Apps that ignore it, and other desktops, need **TUN**. The first time you choose TUN, your system asks for your password once per Zeytun version: Zeytun copies its core to `/opt/zeytun` and gives only that copy network permissions. To remove it later, run `sudo rm -rf /opt/zeytun`.
 
 ### After installing (every platform)
 

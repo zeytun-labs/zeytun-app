@@ -1916,6 +1916,15 @@ fn install_zeytun_core_binary(
         crate::adapters::privileged_core::set_bundled_core_source(source);
     }
 
+    // Cronet (NaiveProxy) is loaded at runtime from the core's own directory,
+    // so the copy needs it beside it, not only the bundle.
+    // Not fatal: a held or unwritable library must not stop every other server.
+    if let Some(source) = &bundled_core {
+        if let Err(error) = install_core_library(source, platform_bin_dir) {
+            eprintln!("[core] {error}");
+        }
+    }
+
     if installed_path.exists() {
         // Reuse the copy only while it still matches the bundle byte for byte.
         let matches_bundle = bundled_core.as_deref().is_none_or(|source| {
@@ -1956,6 +1965,42 @@ fn install_zeytun_core_binary(
     }
 
     Ok(bin_dir.join(binary_name))
+}
+
+/// Shared library the purego core loads from its own directory, if any.
+const CORE_LIBRARY: Option<&str> = if cfg!(target_os = "windows") {
+    Some("libcronet.dll")
+} else if cfg!(target_os = "linux") {
+    Some("libcronet.so")
+} else {
+    None
+};
+
+/// Copies the bundled core library next to the installed core, replacing a
+/// copy that no longer matches the bundle. A missing bundled library is left
+/// alone: the core then fails only for NaiveProxy servers, with its own error.
+fn install_core_library(bundled_core: &Path, platform_bin_dir: &Path) -> Result<(), String> {
+    let Some(name) = CORE_LIBRARY else {
+        return Ok(());
+    };
+    let Some(source) = bundled_core.parent().map(|dir| dir.join(name)) else {
+        return Ok(());
+    };
+    if !source.is_file() {
+        return Ok(());
+    }
+    let target = platform_bin_dir.join(name);
+    let current = crate::adapters::privileged_core::sha256_file(&source)
+        .and_then(|hash| crate::adapters::privileged_core::verify_sha256(&target, &hash));
+    if current.is_ok() {
+        return Ok(());
+    }
+    fs::create_dir_all(platform_bin_dir)
+        .map_err(|e| format!("Cannot create core binary directory: {e}"))?;
+    // Write beside the target, then rename: a running core may hold the old file.
+    let staged = platform_bin_dir.join(format!("{name}.new"));
+    fs::copy(&source, &staged).map_err(|e| format!("Cannot install {name}: {e}"))?;
+    fs::rename(&staged, &target).map_err(|e| format!("Cannot install {name}: {e}"))
 }
 
 fn versioned_core_binary_name(binary_name: &str) -> String {

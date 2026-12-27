@@ -143,7 +143,7 @@ def check_live_geoip(cache: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("keys", "protoc", "geoip", "health"))
-    parser.add_argument("--target", choices=("macos-aarch64", "windows-x86_64"))
+    parser.add_argument("--target", choices=("macos-aarch64", "windows-x86_64", "linux-x86_64"))
     args = parser.parse_args()
     lock = json.loads((ROOT / "scripts/ci-resources.json").read_text(encoding="utf-8"))
     if lock.get("schema") != 1:

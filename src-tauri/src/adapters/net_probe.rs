@@ -152,7 +152,20 @@ pub fn local_network_info() -> Result<LocalNetworkInfo, crate::error::CommandErr
             local_ip: adapter_info.local_ip,
         })
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    {
+        use crate::adapters::linux_net;
+        let (interface, _) = linux_net::default_route().ok_or_else(|| {
+            crate::error::CommandError::Internal("No default network route".into())
+        })?;
+        Ok(LocalNetworkInfo {
+            name: linux_net::display_name(&interface),
+            network_type: linux_net::network_type(&interface).to_string(),
+            local_ip: linux_net::interface_address(&interface, false).unwrap_or_default(),
+            id: interface,
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         Err(crate::error::CommandError::Internal(
             "Not supported on this OS".into(),
@@ -289,6 +302,20 @@ pub fn local_latencies() -> Result<serde_json::Value, crate::error::CommandError
         }
     }
 
+    #[cfg(target_os = "linux")]
+    {
+        use crate::adapters::linux_net;
+        if let Some((_, gateway)) = linux_net::default_route() {
+            if let Some(ms) = linux_net::ping(&gateway, None) {
+                router_ms = ms;
+            }
+        }
+        let dns = linux_net::dns_server().unwrap_or_else(|| "8.8.8.8".to_string());
+        if let Some(ms) = linux_net::ping(&dns, None) {
+            dns_ms = ms;
+        }
+    }
+
     Ok(serde_json::json!({
         "router": router_ms,
         "dns": dns_ms
@@ -382,7 +409,14 @@ pub fn active_interface() -> Result<String, crate::error::CommandError> {
             }
         }
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    {
+        Ok(crate::adapters::linux_net::default_route().map_or_else(
+            || "Unknown".to_string(),
+            |(iface, _)| crate::adapters::linux_net::display_name(&iface),
+        ))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         Ok("Unknown".to_string())
     }

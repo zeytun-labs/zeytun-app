@@ -7393,6 +7393,7 @@ dependencies = [
  "base64 0.22.1",
  "block2",
  "flate2",
+ "gdk-pixbuf",
  "image",
  "imageproc",
  "libc",

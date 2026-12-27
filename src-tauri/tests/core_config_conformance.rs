@@ -104,22 +104,23 @@ fn fixture_links() -> Vec<(&'static str, String)> {
     ]
 }
 
+/// The core built for this host only: another platform's binary in the same
+/// checkout (e.g. a shared folder in a VM) cannot run here, or runs elsewhere.
 fn core_binary() -> Option<PathBuf> {
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/bin");
-    for arch in [
-        "macos-aarch64",
-        "macos-x86_64",
-        "windows-x86_64",
-        "windows-aarch64",
-    ] {
-        for name in ["zeytun-core.exe", "zeytun-core"] {
-            let candidate = base.join(arch).join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
+    let name = if cfg!(windows) {
+        "zeytun-core.exe"
+    } else {
+        "zeytun-core"
+    };
+    let candidate = base
+        .join(format!(
+            "{}-{}",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ))
+        .join(name);
+    candidate.is_file().then_some(candidate)
 }
 
 fn temp_dir(label: &str) -> PathBuf {

@@ -114,7 +114,7 @@ fn manifest_targets_pick_the_matching_archive_format() {
         BundleKind::from_target("darwin-aarch64").unwrap(),
         (BundleKind::MacApp, "aarch64")
     );
-    for target in ["linux-x86_64", "windows-i686", "darwin", ""] {
+    for target in ["freebsd-x86_64", "windows-i686", "darwin", ""] {
         assert!(BundleKind::from_target(target).is_err(), "{target}");
     }
     // A Windows platform entry pointing at a mac archive is refused.
